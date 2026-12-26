@@ -1,16 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { MapContainer, TileLayer, ZoomControl } from 'react-leaflet';
 import { coachTypes, compositions, trains } from './data.js';
-import { findComposition, getPresentCoaches } from './trainUtils.js';
+import {
+  findComposition,
+  getCurrentTrainSection,
+  getPresentCoaches,
+  isVehiclePresentOnSection,
+} from './trainUtils.js';
 
 const copy = {
   en: {
     network: 'Hungary rail network',
     sampleData: 'SCHEDULED SAMPLE',
     about: 'About this project',
-    trainCount: 'SCHEDULED TRAINS',
-    heading: <>Find your<br />train<span className="heading-period">.</span></>,
-    intro: 'Explore 2027 timetable examples and their planned carriage compositions. No live train data is included.',
     searchLabel: 'Search trains',
     searchPlaceholder: 'Train, route or destination',
     noSearchResults: 'No scheduled examples match that search.',
@@ -22,16 +24,32 @@ const copy = {
     zoomOut: 'Zoom out',
     details: 'SCHEDULED SERVICE',
     scheduleOnly: 'NO LIVE DATA',
+    closeDetails: 'Close train details',
+    lineup: 'TRAIN FORMATION',
+    scrollLineupLeft: 'Scroll train formation left',
+    scrollLineupRight: 'Scroll train formation right',
+    scheduledPosition: 'SCHEDULED POSITION',
+    atStation: (station) => `At ${station}`,
+    betweenStations: (from, to) => `Between ${from} and ${to}`,
+    positionUnavailable: 'Scheduled position unavailable',
+    positionNote: 'Timetable estimate only · no live location data',
+    locomotive: 'Locomotive',
     from: 'FROM',
     to: 'TO',
     routeStations: 'STATIONS ALONG THE ROUTE',
     routeNote: 'Listed route points are indicative; check the official timetable before travel.',
     vagonwebSource: 'VagonWeb 2027 reference',
     stops: (count) => `${count} listed points`,
-    firstCoach: 'FIRST CARRIAGE',
     representativePhoto: 'REPRESENTATIVE PHOTO',
     composition: 'PLANNED COMPOSITION',
     coachOrder: 'Listed in running order',
+    fullDetails: 'Vehicle details',
+    coachNumber: 'Coach number',
+    coachType: 'Vehicle type',
+    routeSection: 'Route section',
+    connection: 'Connection',
+    vagonwebRating: 'VagonWeb rating',
+    viewComposition: 'Full VagonWeb composition',
     planned: 'scheduled example',
     carriages: (count) => `${count} ${count === 1 ? 'carriage' : 'carriages'}`,
     seats: 'seats',
@@ -75,9 +93,6 @@ const copy = {
     network: 'Magyarország vasúti hálózata',
     sampleData: 'MENETRENDI MINTA',
     about: 'A projektről',
-    trainCount: 'MENETRENDI JÁRATOK',
-    heading: <>Találd meg<br />a vonatod<span className="heading-period">.</span></>,
-    intro: 'Fedezd fel a 2027-es menetrendi mintákat és tervezett kocsisorrendjüket. Élő vonatadatok nincsenek.',
     searchLabel: 'Vonatok keresése',
     searchPlaceholder: 'Vonat, útvonal vagy célállomás',
     noSearchResults: 'Nincs ilyen menetrendi minta.',
@@ -89,16 +104,32 @@ const copy = {
     zoomOut: 'Kicsinyítés',
     details: 'MENETRENDI JÁRAT',
     scheduleOnly: 'NINCS ÉLŐ ADAT',
+    closeDetails: 'Vonatrészletek bezárása',
+    lineup: 'VONATÖSSZEÁLLÍTÁS',
+    scrollLineupLeft: 'Vonatösszeállítás görgetése balra',
+    scrollLineupRight: 'Vonatösszeállítás görgetése jobbra',
+    scheduledPosition: 'MENETREND SZERINTI HELYZET',
+    atStation: (station) => `${station} állomáson`,
+    betweenStations: (from, to) => `${from} és ${to} között`,
+    positionUnavailable: 'A menetrendi helyzet nem érhető el',
+    positionNote: 'Menetrendi becslés · nincs élő helyadat',
+    locomotive: 'Mozdony',
     from: 'INDULÁS',
     to: 'ÉRKEZÉS',
     routeStations: 'ÚTVONAL ÁLLOMÁSAI',
     routeNote: 'A felsorolt útvonal tájékoztató jellegű; utazás előtt ellenőrizd a hivatalos menetrendet.',
     vagonwebSource: 'VagonWeb 2027 adatlap',
     stops: (count) => `${count} felsorolt pont`,
-    firstCoach: 'ELSŐ KOCSI',
     representativePhoto: 'A TÍPUS FOTÓJA',
     composition: 'TERVEZETT KOCSISORREND',
     coachOrder: 'Felsorolás sorrendben',
+    fullDetails: 'Jármű adatai',
+    coachNumber: 'Kocsi száma',
+    coachType: 'Járműtípus',
+    routeSection: 'Útvonalszakasz',
+    connection: 'Csatlakozó járat',
+    vagonwebRating: 'VagonWeb értékelés',
+    viewComposition: 'Teljes VagonWeb összeállítás',
     planned: 'menetrendi minta',
     carriages: (count) => `${count} ${count === 1 ? 'kocsi' : 'kocsi'}`,
     seats: 'ülőhely',
@@ -154,15 +185,21 @@ const featureIcons = {
   surveillance: '/assets/vagonweb/icons/surveillance.svg',
 };
 
+const locomotiveImages = {
+  'ELOC 193': '/assets/vagonweb/diagrams/193-mav-b.png',
+};
+
 function App() {
   const [language, setLanguage] = useState('en');
-  const [selectedTrainNumber, setSelectedTrainNumber] = useState(trains[0].trainNumber);
+  const [selectedTrainNumber, setSelectedTrainNumber] = useState(null);
   const [selectedDate, setSelectedDate] = useState('2027-01-15');
   const [query, setQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
+  const [clockTime, setClockTime] = useState(() => new Date());
   const detailCardRef = useRef(null);
+  const lineupTrackRef = useRef(null);
   const text = copy[language];
-  const selectedTrain = trains.find((train) => train.trainNumber === selectedTrainNumber) ?? trains[0];
+  const selectedTrain = trains.find((train) => train.trainNumber === selectedTrainNumber);
   const matchingTrains = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase();
     if (!needle) return trains;
@@ -170,11 +207,43 @@ function App() {
       `${train.trainNumber} ${train.name} ${train.from} ${train.to} ${train.stations.join(' ')}`.toLocaleLowerCase().includes(needle)
     ));
   }, [language, query]);
-  const composition = findComposition(selectedTrain.trainNumber, selectedDate, compositions);
+  const composition = selectedTrain
+    ? findComposition(selectedTrain.trainNumber, selectedDate, compositions)
+    : null;
   const presentCoaches = getPresentCoaches(composition);
-  const firstCoach = presentCoaches[0];
-  const firstCoachType = firstCoach ? coachTypes[firstCoach.coachTypeId] : null;
-  const firstCoachText = firstCoachType ? text.coachTypes[firstCoachType.id] : null;
+  const currentSection = selectedTrain ? getCurrentTrainSection(selectedTrain, clockTime) : null;
+  const currentCoaches = currentSection
+    ? presentCoaches.filter((coach) => isVehiclePresentOnSection(
+      coach.vagonwebDetails?.routeSection,
+      currentSection.sectionIndex,
+      selectedTrain.stations,
+    ))
+    : presentCoaches;
+  const currentLocomotives = (composition?.locomotives ?? []).filter((locomotive) => (
+    !currentSection || isVehiclePresentOnSection(
+      locomotive.routeSection,
+      currentSection.sectionIndex,
+      selectedTrain.stations,
+    )
+  ));
+  const scheduledPosition = !currentSection
+    ? text.positionUnavailable
+    : currentSection.status === 'at'
+      ? text.atStation(currentSection.station)
+      : text.betweenStations(currentSection.fromStation, currentSection.toStation);
+
+  function selectTrain(trainNumber) {
+    setSelectedTrainNumber(trainNumber);
+  }
+
+  function scrollLineup(direction) {
+    const track = lineupTrackRef.current;
+    if (!track) return;
+    track.scrollBy({
+      left: direction * Math.max(220, track.clientWidth * 0.8),
+      behavior: 'smooth',
+    });
+  }
 
   useEffect(() => {
     document.documentElement.lang = text.locale;
@@ -184,9 +253,17 @@ function App() {
 
   useEffect(() => {
     const detailCard = detailCardRef.current;
-    detailCard?.scrollTo({ top: 0 });
-    detailCard?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    detailCard?.parentElement?.scrollTo({ top: 0 });
   }, [selectedTrainNumber]);
+
+  useEffect(() => {
+    lineupTrackRef.current?.scrollTo({ left: 0 });
+  }, [selectedTrainNumber, selectedDate, currentSection?.sectionIndex]);
+
+  useEffect(() => {
+    const intervalId = window.setInterval(() => setClockTime(new Date()), 30_000);
+    return () => window.clearInterval(intervalId);
+  }, []);
 
   return (
     <main className="app-shell">
@@ -215,18 +292,21 @@ function App() {
         </div>
       </header>
 
-      <section className="workspace">
+      <section className={`workspace${selectedTrain ? ' has-selection' : ''}`}>
+        {selectedTrain && (
         <aside className="train-sidebar">
-          <div className="sidebar-heading">
-            <div className="eyebrow">{text.trainCount} <span className="count-pill">{trains.length}</span></div>
-            <h1>{text.heading}</h1>
-            <p>{text.intro}</p>
-          </div>
-
           <article className="detail-card" ref={detailCardRef}>
             <div className="detail-topline">
               <span className="detail-kicker">{text.details}</span>
-              <span className="running-status"><i />{text.scheduleOnly}</span>
+              <div className="detail-actions">
+                <span className="running-status"><i />{text.scheduleOnly}</span>
+                <button
+                  className="close-details"
+                  type="button"
+                  aria-label={text.closeDetails}
+                  onClick={() => setSelectedTrainNumber(null)}
+                >×</button>
+              </div>
             </div>
             <div className="service-heading">
               <div>
@@ -235,28 +315,48 @@ function App() {
               </div>
               <span className="service-period">{text.planned}</span>
             </div>
-            {firstCoach && firstCoachType && firstCoachText && (
-              <figure className="lead-coach">
-                <div className="lead-coach-photo">
-                  <img
-                    src={firstCoachType.photo}
-                    alt={`${firstCoachText[0]} — ${text.representativePhoto}`}
-                    loading="eager"
-                  />
-                  <span className="lead-coach-order">{text.firstCoach} · {firstCoach.coachId.slice(firstCoach.coachId.lastIndexOf('-') + 1)}</span>
-                  <span className="lead-photo-note">{text.representativePhoto}</span>
-                </div>
-                <figcaption className="lead-coach-caption">
-                  <div className="lead-coach-details">
-                    <strong>{firstCoachText[0]}</strong>
-                    <span>{firstCoachText[1]} · {firstCoachType.seats} {text.seats}</span>
-                    <a href={firstCoachType.galleryUrl} target="_blank" rel="noreferrer">
-                      {firstCoachType.photoCredit} · {text.vagonwebSource}
-                    </a>
+            {(currentCoaches.length > 0 || currentLocomotives.length > 0) && (
+              <section className="coach-lineup" aria-label={text.lineup}>
+                <div className="lineup-controls">
+                  <span>{text.lineup}</span>
+                  <div>
+                    <button type="button" aria-label={text.scrollLineupLeft} onClick={() => scrollLineup(-1)}>←</button>
+                    <button type="button" aria-label={text.scrollLineupRight} onClick={() => scrollLineup(1)}>→</button>
                   </div>
-                  <img src={firstCoachType.diagram} alt="" />
-                </figcaption>
-              </figure>
+                </div>
+                <div className="current-position">
+                  <span>{text.scheduledPosition}</span>
+                  <strong>{scheduledPosition}</strong>
+                  <small>{text.positionNote}</small>
+                </div>
+                <div className="coach-lineup-track" ref={lineupTrackRef}>
+                  {currentLocomotives.map((locomotive) => (
+                    <div className="lineup-locomotive" key={`${locomotive.type}-${locomotive.routeSection}`}>
+                      {locomotiveImages[locomotive.type] && (
+                        <img
+                          className="locomotive-image"
+                          src={locomotiveImages[locomotive.type]}
+                          alt={locomotive.type}
+                        />
+                      )}
+                      <strong>{locomotive.type}</strong>
+                      <span>{locomotive.routeSection}</span>
+                      <small>{text.locomotive}</small>
+                    </div>
+                  ))}
+                  {currentCoaches.map((coach) => {
+                    const type = coachTypes[coach.coachTypeId];
+                    const coachText = text.coachTypes[type.id];
+                    return (
+                      <div className="lineup-coach" key={coach.coachId}>
+                        <img src={type.diagram} alt={coachText[0]} />
+                        <strong>{coachText[0]}</strong>
+                        <span>{coach.coachId.slice(coach.coachId.lastIndexOf('-') + 1)}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
             )}
             <div className="route-stations">
               <div className="route-stations-heading">
@@ -293,18 +393,21 @@ function App() {
 
             {composition ? (
               <>
-                <div className="coach-summary">{text.carriages(presentCoaches.length)} <span>·</span> {text.planned}</div>
+                <div className="coach-summary">{text.carriages(currentCoaches.length)} <span>·</span> {text.planned}</div>
                 <div className="coach-list">
-                  {presentCoaches.map((coach, index) => {
+                  {currentCoaches.map((coach, index) => {
                     const type = coachTypes[coach.coachTypeId];
                     const coachText = text.coachTypes[type.id];
+                    const vagonwebDetails = coach.vagonwebDetails ?? {};
                     return (
                       <div className="coach-row" key={coach.coachId}>
                         <span className="coach-index">{String(index + 1).padStart(2, '0')}</span>
-                        <div className="coach-visuals">
-                          <img className="coach-photo-thumb" src={type.photo} alt="" loading="lazy" />
-                          <img className="coach-diagram" src={type.diagram} alt="" loading="lazy" />
-                        </div>
+                        <img
+                          className="coach-photo-thumb"
+                          src={type.photo}
+                          alt={`${coachText[0]} — ${text.representativePhoto}`}
+                          loading="lazy"
+                        />
                         <div className="coach-copy">
                           <strong>{coachText[0]}</strong>
                           <span>{coachText[1]} · {type.seats} {text.seats}</span>
@@ -319,11 +422,29 @@ function App() {
                               </span>
                             ))}
                           </div>
+                          <details className="coach-details">
+                            <summary>{text.fullDetails}</summary>
+                            <dl>
+                              <div><dt>{text.coachNumber}</dt><dd>{coach.coachId}</dd></div>
+                              <div><dt>{text.coachType}</dt><dd>{coachText[0]}</dd></div>
+                              <div><dt>{text.seats}</dt><dd>{type.seats}</dd></div>
+                              {vagonwebDetails.routeSection && (
+                                <div><dt>{text.routeSection}</dt><dd>{vagonwebDetails.routeSection}</dd></div>
+                              )}
+                              {vagonwebDetails.rating && (
+                                <div><dt>{text.vagonwebRating}</dt><dd>{vagonwebDetails.rating} / 10</dd></div>
+                              )}
+                              {vagonwebDetails.connection && (
+                                <div><dt>{text.connection}</dt><dd>{vagonwebDetails.connection}</dd></div>
+                              )}
+                            </dl>
+                            <a href={composition.sourceUrl} target="_blank" rel="noreferrer">{text.viewComposition} ↗</a>
+                          </details>
                         </div>
                       </div>
                     );
                   })}
-                  {presentCoaches.length === 0 && <div className="no-coaches">{text.noCoaches}</div>}
+                  {currentCoaches.length === 0 && <div className="no-coaches">{text.noCoaches}</div>}
                 </div>
                 <div className="composition-disclaimer"><span>ⓘ</span><span>{text.disclaimer}</span></div>
               </>
@@ -337,6 +458,7 @@ function App() {
           </article>
 
         </aside>
+        )}
 
         <section className="map-stage" aria-label={text.mapAria}>
           <MapContainer center={[47.16, 19.45]} zoom={7} minZoom={6} maxZoom={12} scrollWheelZoom zoomControl={false}>
@@ -361,7 +483,7 @@ function App() {
                 onKeyDown={(event) => {
                   if (event.key === 'Escape') setSearchOpen(false);
                   if (event.key === 'Enter' && matchingTrains[0]) {
-                    setSelectedTrainNumber(matchingTrains[0].trainNumber);
+                    selectTrain(matchingTrains[0].trainNumber);
                     setQuery('');
                     setSearchOpen(false);
                   }
@@ -376,7 +498,7 @@ function App() {
                     key={train.trainNumber}
                     type="button"
                     onClick={() => {
-                      setSelectedTrainNumber(train.trainNumber);
+                      selectTrain(train.trainNumber);
                       setQuery('');
                       setSearchOpen(false);
                     }}
