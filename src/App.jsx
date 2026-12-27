@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { MapContainer, TileLayer, ZoomControl } from 'react-leaflet';
+import { CircleMarker, MapContainer, TileLayer, ZoomControl, useMap } from 'react-leaflet';
 import { coachTypes, compositions, trains } from './data.js';
 import {
   findComposition,
@@ -16,8 +16,30 @@ const copy = {
     searchLabel: 'Search trains',
     searchPlaceholder: 'Train, route or destination',
     noSearchResults: 'No scheduled examples match that search.',
-    mapLabel: 'SCHEDULED EXAMPLES',
-    mapHint: 'Schedule-only data · no live train positions are shown',
+    mapLabel: 'LIVE TRAIN POSITIONS',
+    feedLoading: 'Connecting to the MÁV live feed…',
+    feedUnavailable: 'Live train positions are unavailable. Check the server configuration.',
+    feedNotConfigured: 'The MÁV feed key is not configured on the server.',
+    feedUpdated: (time) => `Feed updated ${time ?? 'recently'} · refreshes every 15 seconds.`,
+    feedStale: (time) => `Feed refresh failed · showing the last update from ${time ?? 'an unknown time'}.`,
+    noLiveVehicles: (time) => `No train positions reported · last feed update ${time ?? 'unavailable'}.`,
+    liveDetails: 'LIVE TRAIN',
+    liveStatus: 'POSITION REPORTED',
+    livePosition: 'LIVE POSITION',
+    liveNamePlaceholder: 'Train details unavailable',
+    livePlaceholder: 'Not available yet',
+    livePlaceholderTitle: 'Trip details coming soon',
+    livePlaceholderDescription: 'Additional service and composition details are not available yet.',
+    stationLoading: 'Loading stations from the MÁV timetable…',
+    stationUnavailable: 'Station list is not available for this trip.',
+    stationSource: 'Scheduled stops from the MÁV GTFS timetable.',
+    stationSourceStale: 'Showing stops from the last cached MÁV GTFS timetable.',
+    stationRouteNote: 'Scheduled route only · actual routing may differ.',
+    livePositionNote: (time) => `Reported ${time ?? 'time unavailable'} · coordinates from the live feed`,
+    vehicleRoute: 'Route',
+    vehicleTrip: 'Trip',
+    positionReported: 'Position reported',
+    positionTimeUnavailable: 'Report time unavailable',
     mapAria: 'Train map',
     mapAttribution: 'OpenStreetMap contributors',
     zoomIn: 'Zoom in',
@@ -96,8 +118,30 @@ const copy = {
     searchLabel: 'Vonatok keresése',
     searchPlaceholder: 'Vonat, útvonal vagy célállomás',
     noSearchResults: 'Nincs ilyen menetrendi minta.',
-    mapLabel: 'MENETRENDI MINTÁK',
-    mapHint: 'Csak menetrendi adatok · élő vonatpozíciók nem jelennek meg',
+    mapLabel: 'ÉLŐ VONATPOZÍCIÓK',
+    feedLoading: 'Kapcsolódás a MÁV élő adatfolyamához…',
+    feedUnavailable: 'Az élő vonatpozíciók nem érhetők el. Ellenőrizd a szerver beállításait.',
+    feedNotConfigured: 'A MÁV-adatfolyam kulcsa nincs beállítva a szerveren.',
+    feedUpdated: (time) => `Adatfrissítés: ${time ?? 'nemrég'} · frissítés 15 másodpercenként.`,
+    feedStale: (time) => `Sikertelen frissítés · az utolsó adat: ${time ?? 'ismeretlen időpont'}.`,
+    noLiveVehicles: (time) => `Nincs jelentett vonatpozíció · utolsó adatfrissítés: ${time ?? 'nem érhető el'}.`,
+    liveDetails: 'ÉLŐ VONAT',
+    liveStatus: 'JELENTETT POZÍCIÓ',
+    livePosition: 'ÉLŐ POZÍCIÓ',
+    liveNamePlaceholder: 'A vonat adatai nem érhetők el',
+    livePlaceholder: 'Egyelőre nem érhető el',
+    livePlaceholderTitle: 'A járat további adatai később érkeznek',
+    livePlaceholderDescription: 'A járat- és kocsisorrend-adatok egyelőre nem érhetők el.',
+    stationLoading: 'Állomások betöltése a MÁV menetrendjéből…',
+    stationUnavailable: 'Ehhez a járathoz nem érhető el állomáslista.',
+    stationSource: 'Tervezett megállók a MÁV GTFS-menetrendből.',
+    stationSourceStale: 'A MÁV GTFS-menetrend utolsó gyorsítótárazott adatai láthatók.',
+    stationRouteNote: 'Csak menetrendi útvonal · a tényleges útvonal eltérhet.',
+    livePositionNote: (time) => `Jelentve: ${time ?? 'az idő nem érhető el'} · élő koordináták`,
+    vehicleRoute: 'Viszonylat',
+    vehicleTrip: 'Járat',
+    positionReported: 'Pozíció ideje',
+    positionTimeUnavailable: 'A jelentés ideje nem érhető el',
     mapAria: 'Vonattérkép',
     mapAttribution: 'OpenStreetMap közreműködők',
     zoomIn: 'Nagyítás',
@@ -171,6 +215,101 @@ const copy = {
   },
 };
 
+function LiveTrainPanel({
+  vehicle,
+  stations,
+  stationStatus,
+  text,
+  detailCardRef,
+  onClose,
+}) {
+  const reportedAt = formatTimestamp(vehicle.reportedAt, text.locale === 'hu' ? 'hu' : 'en');
+
+  return (
+    <article className="detail-card" ref={detailCardRef}>
+      <div className="detail-topline">
+        <span className="detail-kicker">{text.liveDetails}</span>
+        <div className="detail-actions">
+          <span className="running-status"><i />{text.liveStatus}</span>
+          <button
+            className="close-details"
+            type="button"
+            aria-label={text.closeDetails}
+            onClick={onClose}
+          >×</button>
+        </div>
+      </div>
+      <div className="service-heading">
+        <div>
+          {(vehicle.routeId || vehicle.tripId) && (
+            <div className="service-number">{vehicle.routeId || vehicle.tripId}</div>
+          )}
+          <h2>{vehicle.label || text.liveNamePlaceholder}</h2>
+        </div>
+        <span className="service-period">{text.liveDetails}</span>
+      </div>
+      <div className="current-position">
+        <span>{text.livePosition}</span>
+        <strong>{vehicle.latitude.toFixed(5)}, {vehicle.longitude.toFixed(5)}</strong>
+        <small>{text.livePositionNote(reportedAt)}</small>
+      </div>
+
+      <div className="route-stations">
+        <div className="route-stations-heading">
+          <span>{text.routeStations}</span>
+          <small>{text.stops(stations.length)}</small>
+        </div>
+        {stationStatus === 'loading' ? (
+          <p className="route-note">{text.stationLoading}</p>
+        ) : stations.length > 0 ? (
+          <ol>
+            {stations.map((station, index) => (
+              <li key={`${station}-${index}`}>
+                <span className="station-marker" aria-hidden="true" />
+                <div className="station-copy">
+                  <small>{index === 0 ? text.from : index === stations.length - 1 ? text.to : ''}</small>
+                  <strong>{station}</strong>
+                </div>
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <p className="route-note">{text.stationUnavailable}</p>
+        )}
+        {stations.length > 0 && (
+          <p className="route-note">
+            {stationStatus === 'stale' ? text.stationSourceStale : text.stationSource}
+            {' · '}{text.stationRouteNote}
+          </p>
+        )}
+      </div>
+
+      <div className="composition-heading">
+        <div>
+          <div className="detail-kicker">{text.composition}</div>
+          <span className="composition-subtitle">{text.livePlaceholder}</span>
+        </div>
+      </div>
+      <div className="no-composition">
+        <span className="no-composition-icon">⌁</span>
+        <strong>{text.livePlaceholderTitle}</strong>
+        <span>{text.livePlaceholderDescription}</span>
+      </div>
+    </article>
+  );
+}
+
+function MapResizeHandler({ hasSelection }) {
+  const map = useMap();
+
+  useEffect(() => {
+    const timeoutId = window.setTimeout(() => map.invalidateSize({ pan: false }), 250);
+    return () => window.clearTimeout(timeoutId);
+  }, [hasSelection, map]);
+
+  return null;
+}
+
 const featureIcons = {
   airConditioning: '/assets/vagonweb/icons/air-conditioning.svg',
   wifi: '/assets/vagonweb/icons/wifi.svg',
@@ -186,20 +325,41 @@ const featureIcons = {
 };
 
 const locomotiveImages = {
-  'ELOC 193': '/assets/vagonweb/diagrams/193-mav-b.png',
+  'ELOC 193': 'https://www.vagonweb.cz/popisy/img/D-/ELOC/193-mav-a.png?v=1792838466',
+  'ÖBB 2016': 'https://www.vagonweb.cz/popisy/img/OeBB/2016-a.png?v=1792838268',
 };
+
+function formatTimestamp(value, language) {
+  if (!value) return null;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  return new Intl.DateTimeFormat(language === 'hu' ? 'hu-HU' : 'en-GB', {
+    timeZone: 'Europe/Budapest',
+    dateStyle: 'short',
+    timeStyle: 'medium',
+  }).format(date);
+}
 
 function App() {
   const [language, setLanguage] = useState('en');
   const [selectedTrainNumber, setSelectedTrainNumber] = useState(null);
+  const [selectedLiveVehicleId, setSelectedLiveVehicleId] = useState(null);
   const [selectedDate, setSelectedDate] = useState('2027-01-15');
   const [query, setQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [clockTime, setClockTime] = useState(() => new Date());
+  const [liveVehicles, setLiveVehicles] = useState([]);
+  const [liveStations, setLiveStations] = useState([]);
+  const [stationStatus, setStationStatus] = useState('idle');
+  const [feedStatus, setFeedStatus] = useState('loading');
+  const [feedUpdatedAt, setFeedUpdatedAt] = useState(null);
   const detailCardRef = useRef(null);
   const lineupTrackRef = useRef(null);
+  const hasFeedSnapshotRef = useRef(false);
   const text = copy[language];
   const selectedTrain = trains.find((train) => train.trainNumber === selectedTrainNumber);
+  const selectedLiveVehicle = liveVehicles.find((vehicle) => vehicle.id === selectedLiveVehicleId);
+  const hasSelection = Boolean(selectedTrain || selectedLiveVehicle);
   const matchingTrains = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase();
     if (!needle) return trains;
@@ -231,9 +391,27 @@ function App() {
     : currentSection.status === 'at'
       ? text.atStation(currentSection.station)
       : text.betweenStations(currentSection.fromStation, currentSection.toStation);
+  const formattedFeedTime = formatTimestamp(feedUpdatedAt, language);
+  const mapFeedHint = feedStatus === 'loading'
+    ? text.feedLoading
+    : feedStatus === 'notConfigured'
+      ? text.feedNotConfigured
+      : feedStatus === 'unavailable'
+        ? text.feedUnavailable
+        : feedStatus === 'stale'
+          ? text.feedStale(formattedFeedTime)
+          : liveVehicles.length === 0
+            ? text.noLiveVehicles(formattedFeedTime)
+            : text.feedUpdated(formattedFeedTime);
 
   function selectTrain(trainNumber) {
     setSelectedTrainNumber(trainNumber);
+    setSelectedLiveVehicleId(null);
+  }
+
+  function selectLiveVehicle(vehicleId) {
+    setSelectedTrainNumber(null);
+    setSelectedLiveVehicleId(vehicleId);
   }
 
   function scrollLineup(direction) {
@@ -254,15 +432,103 @@ function App() {
   useEffect(() => {
     const detailCard = detailCardRef.current;
     detailCard?.parentElement?.scrollTo({ top: 0 });
-  }, [selectedTrainNumber]);
+  }, [selectedTrainNumber, selectedLiveVehicleId]);
 
   useEffect(() => {
     lineupTrackRef.current?.scrollTo({ left: 0 });
   }, [selectedTrainNumber, selectedDate, currentSection?.sectionIndex]);
 
   useEffect(() => {
+    if (!selectedLiveVehicle) {
+      setLiveStations([]);
+      setStationStatus('idle');
+      return undefined;
+    }
+
+    const trainNumber = selectedLiveVehicle.label?.match(/\b\d{3,6}\b/)?.[0];
+    if (!selectedLiveVehicle.tripId && !trainNumber) {
+      setLiveStations([]);
+      setStationStatus('unavailable');
+      return undefined;
+    }
+
+    const controller = new AbortController();
+    setLiveStations([]);
+    setStationStatus('loading');
+
+    async function loadStations() {
+      try {
+        const params = new URLSearchParams();
+        if (selectedLiveVehicle.tripId) params.set('tripId', selectedLiveVehicle.tripId);
+        if (trainNumber) params.set('trainNumber', trainNumber);
+        params.set('latitude', String(selectedLiveVehicle.latitude));
+        params.set('longitude', String(selectedLiveVehicle.longitude));
+        const url = `/api/trip-stations?${params}`;
+        const response = await fetch(url, { signal: controller.signal });
+        const payload = await response.json();
+        if (!response.ok) throw new Error(payload.error ?? 'Station list is unavailable.');
+        if (!Array.isArray(payload.stations) || payload.stations.some((station) => typeof station !== 'string')) {
+          throw new Error('The station list response is invalid.');
+        }
+        setLiveStations(payload.stations);
+        setStationStatus(payload.stale ? 'stale' : payload.stations.length > 0 ? 'ready' : 'unavailable');
+      } catch (error) {
+        if (error.name !== 'AbortError') setStationStatus('unavailable');
+      }
+    }
+
+    loadStations();
+    return () => controller.abort();
+  }, [
+    selectedLiveVehicle?.id,
+    selectedLiveVehicle?.tripId,
+    selectedLiveVehicle?.label,
+  ]);
+
+  useEffect(() => {
     const intervalId = window.setInterval(() => setClockTime(new Date()), 30_000);
     return () => window.clearInterval(intervalId);
+  }, []);
+
+  useEffect(() => {
+    let disposed = false;
+    let timeoutId;
+    let controller;
+
+    async function pollVehicles() {
+      controller = new AbortController();
+      try {
+        const response = await fetch('/api/vehicles', { signal: controller.signal });
+        const payload = await response.json();
+        if (!response.ok) {
+          const error = new Error(payload.error ?? 'Live train positions are unavailable.');
+          error.code = payload.code;
+          throw error;
+        }
+        if (!Array.isArray(payload.vehicles)) {
+          throw new Error('The live positions response is invalid.');
+        }
+        if (disposed) return;
+        setLiveVehicles(payload.vehicles);
+        setFeedUpdatedAt(payload.feedTimestamp || payload.fetchedAt || null);
+        setFeedStatus(payload.stale ? 'stale' : 'live');
+        hasFeedSnapshotRef.current = true;
+      } catch (error) {
+        if (disposed || error.name === 'AbortError') return;
+        setFeedStatus(hasFeedSnapshotRef.current
+          ? 'stale'
+          : error.code === 'not_configured' ? 'notConfigured' : 'unavailable');
+      } finally {
+        if (!disposed) timeoutId = window.setTimeout(pollVehicles, 15_000);
+      }
+    }
+
+    pollVehicles();
+    return () => {
+      disposed = true;
+      controller?.abort();
+      window.clearTimeout(timeoutId);
+    };
   }, []);
 
   return (
@@ -292,9 +558,19 @@ function App() {
         </div>
       </header>
 
-      <section className={`workspace${selectedTrain ? ' has-selection' : ''}`}>
-        {selectedTrain && (
+      <section className={`workspace${hasSelection ? ' has-selection' : ''}`}>
+        {hasSelection && (
         <aside className="train-sidebar">
+          {selectedLiveVehicle ? (
+            <LiveTrainPanel
+              vehicle={selectedLiveVehicle}
+              stations={liveStations}
+              stationStatus={stationStatus}
+              text={text}
+              detailCardRef={detailCardRef}
+              onClose={() => setSelectedLiveVehicleId(null)}
+            />
+          ) : selectedTrain && (
           <article className="detail-card" ref={detailCardRef}>
             <div className="detail-topline">
               <span className="detail-kicker">{text.details}</span>
@@ -334,7 +610,7 @@ function App() {
                     <div className="lineup-locomotive" key={`${locomotive.type}-${locomotive.routeSection}`}>
                       {locomotiveImages[locomotive.type] && (
                         <img
-                          className="locomotive-image"
+                          className="lineup-image"
                           src={locomotiveImages[locomotive.type]}
                           alt={locomotive.type}
                         />
@@ -349,7 +625,7 @@ function App() {
                     const coachText = text.coachTypes[type.id];
                     return (
                       <div className="lineup-coach" key={coach.coachId}>
-                        <img src={type.diagram} alt={coachText[0]} />
+                        <img className="lineup-image" src={type.diagram} alt={coachText[0]} />
                         <strong>{coachText[0]}</strong>
                         <span>{coach.coachId.slice(coach.coachId.lastIndexOf('-') + 1)}</span>
                       </div>
@@ -456,17 +732,33 @@ function App() {
               </div>
             )}
           </article>
+          )}
 
         </aside>
         )}
 
         <section className="map-stage" aria-label={text.mapAria}>
           <MapContainer center={[47.16, 19.45]} zoom={7} minZoom={6} maxZoom={12} scrollWheelZoom zoomControl={false}>
+            <MapResizeHandler hasSelection={hasSelection} />
             <TileLayer
               attribution={`&copy; <a href="https://www.openstreetmap.org/copyright">${text.mapAttribution}</a>`}
               url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
             />
             <ZoomControl position="topleft" zoomInTitle={text.zoomIn} zoomOutTitle={text.zoomOut} />
+            {liveVehicles.map((vehicle) => (
+              <CircleMarker
+                key={vehicle.id}
+                center={[vehicle.latitude, vehicle.longitude]}
+                radius={7}
+                eventHandlers={{ click: () => selectLiveVehicle(vehicle.id) }}
+                pathOptions={{
+                  color: vehicle.id === selectedLiveVehicleId ? '#3158a7' : '#24282a',
+                  weight: vehicle.id === selectedLiveVehicleId ? 3 : 2,
+                  fillColor: vehicle.id === selectedLiveVehicleId ? '#5bc96d' : '#ffcc32',
+                  fillOpacity: 1,
+                }}
+              />
+            ))}
           </MapContainer>
           <div className="map-search">
             <label className="search-field">
@@ -513,7 +805,7 @@ function App() {
             )}
           </div>
           <div className="map-label"><span className="map-label-dot" />{text.mapLabel}</div>
-          <div className="map-zoom-note">{text.mapHint}</div>
+          <div className="map-zoom-note">{mapFeedHint}</div>
 
         </section>
       </section>

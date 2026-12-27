@@ -1,0 +1,54 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import yazl from 'yazl';
+import { buildStationsByTrip, buildTimetableIndex, findStations } from './staticTimetable.js';
+
+function createArchive(files) {
+  return new Promise((resolve, reject) => {
+    const archive = new yazl.ZipFile();
+    const chunks = [];
+    archive.outputStream.on('data', (chunk) => chunks.push(chunk));
+    archive.outputStream.on('error', reject);
+    archive.outputStream.on('end', () => resolve(Buffer.concat(chunks)));
+    for (const [filename, contents] of Object.entries(files)) {
+      archive.addBuffer(Buffer.from(contents), filename);
+    }
+    archive.end();
+  });
+}
+
+test('builds ordered station lists from GTFS stops and stop_times', async () => {
+  const zip = await createArchive({
+    'MAV/stops.txt': [
+      'stop_id,stop_name,stop_lat,stop_lon',
+      's1,"Budapest, Keleti",47.498,19.040',
+      's2,Győr,47.684,17.635',
+      's3,Szeged,46.253,20.141',
+      's4,,0,0',
+    ].join('\n'),
+    'MAV/trips.txt': [
+      'route_id,service_id,trip_id,trip_short_name',
+      'r1,svc,trip-1,36423',
+      'r2,svc,trip-2,36423',
+    ].join('\n'),
+    'MAV/stop_times.txt': [
+      'trip_id,stop_id,stop_sequence',
+      'trip-1,s2,2',
+      'trip-2,s3,1',
+      'trip-1,s1,1',
+      'trip-1,s4,3',
+    ].join('\n'),
+  });
+
+  assert.deepEqual(await buildStationsByTrip(zip), {
+    'trip-1': ['Budapest, Keleti', 'Győr'],
+    'trip-2': ['Szeged'],
+  });
+
+  const index = await buildTimetableIndex(zip);
+  assert.equal(index.stationsByTrainNumber['36423'].length, 2);
+  assert.deepEqual(
+    findStations(index, null, '36423', 47.50, 19.05),
+    ['Budapest, Keleti', 'Győr'],
+  );
+});

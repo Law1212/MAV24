@@ -1,0 +1,160 @@
+import 'dotenv/config';
+import express from 'express';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { decodeVehiclePositions } from './gtfs.js';
+import { getTripStations } from './staticTimetable.js';
+
+const app = express();
+const refreshIntervalMs = 15_000;
+const feedUrl = 'https://nap.mavcsoport.hu/mav/download.php?file=VehiclePositions.pb';
+const projectDirectory = path.dirname(fileURLToPath(import.meta.url));
+const distDirectory = path.join(projectDirectory, '..', 'dist');
+
+let cachedSnapshot = null;
+let lastAttemptAt = 0;
+let lastRefreshFailed = false;
+let refreshInFlight = null;
+
+class FeedError extends Error {
+  constructor(message, statusCode, code) {
+    super(message);
+    this.statusCode = statusCode;
+    this.code = code;
+  }
+}
+
+async function refreshFeed() {
+  const response = await fetch(feedUrl, {
+    headers: {
+      'X-API-Key': process.env.MAV_API_KEY,
+    },
+    signal: AbortSignal.timeout(8_000),
+  });
+
+  if (!response.ok) {
+    throw new FeedError('The MÁV feed request failed.', 502, 'feed_unavailable');
+  }
+
+  const decodedFeed = decodeVehiclePositions(new Uint8Array(await response.arrayBuffer()));
+  return {
+    ...decodedFeed,
+    fetchedAt: new Date().toISOString(),
+    stale: false,
+  };
+}
+
+async function getFeedSnapshot() {
+  if (!process.env.MAV_API_KEY) {
+    throw new FeedError('The MÁV feed key is not configured on the server.', 503, 'not_configured');
+  }
+
+  if (refreshInFlight) return refreshInFlight;
+
+  if (Date.now() - lastAttemptAt < refreshIntervalMs) {
+    if (cachedSnapshot) {
+      return { ...cachedSnapshot, stale: lastRefreshFailed };
+    }
+    throw new FeedError('The feed is temporarily unavailable; retry shortly.', 503, 'retry_later');
+  }
+
+  lastAttemptAt = Date.now();
+  refreshInFlight = refreshFeed()
+    .then((snapshot) => {
+      cachedSnapshot = snapshot;
+      lastRefreshFailed = false;
+      return snapshot;
+    })
+    .catch((error) => {
+      lastRefreshFailed = true;
+      console.error('MÁV GTFS-RT refresh failed:', error.message);
+      if (cachedSnapshot) return { ...cachedSnapshot, stale: true };
+      if (error instanceof FeedError) throw error;
+      throw new FeedError('The MÁV live feed is currently unavailable.', 502, 'feed_unavailable');
+    })
+    .finally(() => {
+      refreshInFlight = null;
+    });
+
+  return refreshInFlight;
+}
+
+app.get('/api/vehicles', async (_request, response) => {
+  response.set('Cache-Control', 'no-store');
+  try {
+    response.json(await getFeedSnapshot());
+  } catch (error) {
+    if (error instanceof FeedError) {
+      response.status(error.statusCode).json({ code: error.code, error: error.message });
+      return;
+    }
+    console.error('MÁV GTFS-RT request failed:', error);
+    response.status(500).json({ code: 'server_error', error: 'Unable to load live train positions.' });
+  }
+});
+
+app.get('/api/trip-stations', async (request, response) => {
+  response.set('Cache-Control', 'no-store');
+  const tripId = request.query.tripId;
+  const trainNumber = request.query.trainNumber;
+  const latitude = request.query.latitude === undefined ? null : Number(request.query.latitude);
+  const longitude = request.query.longitude === undefined ? null : Number(request.query.longitude);
+  const validTripId = typeof tripId === 'string' && tripId.trim().length > 0 && tripId.length <= 256;
+  const validTrainNumber = typeof trainNumber === 'string' && /^\d{3,6}$/.test(trainNumber);
+  const hasCoordinates = request.query.latitude !== undefined || request.query.longitude !== undefined;
+  if (
+    (!validTripId && !validTrainNumber)
+    || (hasCoordinates && (
+      !Number.isFinite(latitude)
+      || !Number.isFinite(longitude)
+      || latitude < -90
+      || latitude > 90
+      || longitude < -180
+      || longitude > 180
+    ))
+  ) {
+    response.status(400).json({ code: 'invalid_trip_lookup', error: 'A valid trip ID or train number is required.' });
+    return;
+  }
+
+  try {
+    response.json({
+      tripId: validTripId ? tripId : null,
+      ...await getTripStations(validTripId ? tripId : null, { trainNumber, latitude, longitude }),
+    });
+  } catch (error) {
+    if (Number.isInteger(error.statusCode)) {
+      response.status(error.statusCode).json({ code: error.code, error: error.message });
+      return;
+    }
+    console.error('MÁV station lookup failed:', error);
+    response.status(500).json({ code: 'server_error', error: 'Unable to load stations for this train.' });
+  }
+});
+
+app.use(express.static(distDirectory));
+app.get('*', (_request, response, next) => {
+  const indexFile = path.join(distDirectory, 'index.html');
+  if (!existsSync(indexFile)) {
+    response.status(503).send('Build the frontend with npm run build before starting the production server.');
+    return;
+  }
+  response.sendFile(indexFile, (error) => {
+    if (error) next(error);
+  });
+});
+
+app.use((error, _request, response, _next) => {
+  console.error('Application request failed:', error.message);
+  response.status(500).send('The application could not complete this request.');
+});
+
+const port = process.env.PORT ? Number(process.env.PORT) : 3001;
+if (!Number.isInteger(port) || port < 1 || port > 65_535) {
+  throw new Error('PORT must be an integer between 1 and 65535.');
+}
+
+app.listen(port, () => {
+  console.log(`MÁV24 server listening on port ${port}.`);
+});
