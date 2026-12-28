@@ -48,6 +48,10 @@ export function decodeVehiclePositions(bytes) {
       tripId: trip?.tripId || null,
       latitude,
       longitude,
+      currentStopSequence: Number.isInteger(vehiclePosition.currentStopSequence)
+        ? vehiclePosition.currentStopSequence
+        : null,
+      currentStatus: vehiclePosition.currentStatus ?? null,
       reportedAt: timestampToIso(vehiclePosition.timestamp) ?? feedTimestamp,
     });
   }

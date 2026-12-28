@@ -12,7 +12,7 @@ const timetableUrl = 'https://nap.mavcsoport.hu/mav/download.php?file=gtfsMavMen
 const checkIntervalMs = 15 * 60_000;
 const downloadWindowMs = 60 * 60_000;
 const maximumDownloadsPerHour = 10;
-const cacheVersion = 2;
+const cacheVersion = 3;
 
 let cachePromise;
 let lastCheckedAt = 0;
@@ -37,19 +37,21 @@ async function loadCache() {
     .then((contents) => {
       const state = JSON.parse(contents);
       if (
-        ![1, cacheVersion].includes(state.version)
+        ![1, 2, cacheVersion].includes(state.version)
         || typeof state.stationsByTrip !== 'object'
         || !Array.isArray(state.downloadAttempts)
       ) {
         throw new Error('The cached MÁV timetable has an invalid format.');
       }
       const hasTrainNumberIndex = state.version === cacheVersion
-        && typeof state.stationsByTrainNumber === 'object';
+        && typeof state.stationsByTrainNumber === 'object'
+        && typeof state.stopsByTrip === 'object';
       return {
         version: cacheVersion,
         initialized: Boolean(state.initialized && hasTrainNumberIndex),
         lastModified: state.lastModified ?? null,
         stationsByTrip: state.stationsByTrip,
+        stopsByTrip: hasTrainNumberIndex ? state.stopsByTrip : {},
         stationsByTrainNumber: hasTrainNumberIndex ? state.stationsByTrainNumber : {},
         downloadAttempts: state.downloadAttempts,
       };
@@ -61,6 +63,7 @@ async function loadCache() {
           initialized: false,
           lastModified: null,
           stationsByTrip: {},
+          stopsByTrip: {},
           stationsByTrainNumber: {},
           downloadAttempts: [],
         };
@@ -79,7 +82,8 @@ async function saveCache(state) {
 
 async function openZipEntry(zipBytes, filename) {
   return new Promise((resolve, reject) => {
-    yauzl.fromBuffer(zipBytes, { lazyEntries: true }, (openError, zipFile) => {
+    const zipBuffer = Buffer.isBuffer(zipBytes) ? zipBytes : Buffer.from(zipBytes);
+    yauzl.fromBuffer(zipBuffer, { lazyEntries: true }, (openError, zipFile) => {
       if (openError) {
         reject(openError);
         return;
@@ -174,15 +178,26 @@ export async function buildTimetableIndex(zipBytes) {
     stationsByTrip.set(tripId, tripStops);
   }
 
-  const result = { stationsByTrip: {}, stationsByTrainNumber: {} };
+  const result = { stationsByTrip: {}, stopsByTrip: {}, stationsByTrainNumber: {} };
   for (const [tripId, tripStops] of stationsByTrip) {
     const stops = tripStops.sort((left, right) => left.sequence - right.sequence);
     result.stationsByTrip[tripId] = stops.map((stop) => stop.name);
+    result.stopsByTrip[tripId] = stops.map(({ sequence, name, latitude, longitude }) => ({
+      sequence,
+      name,
+      latitude,
+      longitude,
+    }));
 
     const trainNumber = trainNumberByTrip.get(tripId);
     if (trainNumber) {
       const candidates = result.stationsByTrainNumber[trainNumber] ?? [];
-      candidates.push(stops.map(({ name, latitude, longitude }) => ({ name, latitude, longitude })));
+      candidates.push(stops.map(({ sequence, name, latitude, longitude }) => ({
+        sequence,
+        name,
+        latitude,
+        longitude,
+      })));
       result.stationsByTrainNumber[trainNumber] = candidates;
     }
   }
@@ -278,6 +293,25 @@ export function findStations(state, tripId, trainNumber, latitude, longitude) {
   return bestCandidate.map((stop) => stop.name);
 }
 
+export function findStops(state, tripId, trainNumber, latitude, longitude) {
+  const tripStops = tripId ? state.stopsByTrip?.[tripId] : null;
+  if (Array.isArray(tripStops)) return tripStops;
+
+  const candidates = trainNumber ? state.stationsByTrainNumber[trainNumber] : null;
+  if (!Array.isArray(candidates) || candidates.length === 0) return null;
+
+  const distanceToRoute = (stops) => stops.reduce((closest, stop) => {
+    if (latitude == null || longitude == null || stop.latitude == null || stop.longitude == null) {
+      return closest;
+    }
+    const distance = (stop.latitude - latitude) ** 2 + (stop.longitude - longitude) ** 2;
+    return Math.min(closest, distance);
+  }, Number.POSITIVE_INFINITY);
+  return candidates.reduce((best, candidate) => (
+    distanceToRoute(candidate) < distanceToRoute(best) ? candidate : best
+  ));
+}
+
 export async function getTripStations(tripId, { trainNumber, latitude, longitude } = {}) {
   const state = await loadCache();
   try {
@@ -285,13 +319,21 @@ export async function getTripStations(tripId, { trainNumber, latitude, longitude
   } catch (error) {
     const cachedStations = findStations(state, tripId, trainNumber, latitude, longitude);
     if (cachedStations) {
-      return { stations: cachedStations, stale: true };
+      return {
+        stations: cachedStations,
+        stops: findStops(state, tripId, trainNumber, latitude, longitude)
+          ?? cachedStations.map((name) => ({ sequence: null, name, latitude: null, longitude: null })),
+        stale: true,
+      };
     }
     throw error;
   }
 
+  const stations = findStations(state, tripId, trainNumber, latitude, longitude) ?? [];
   return {
-    stations: findStations(state, tripId, trainNumber, latitude, longitude) ?? [],
+    stations,
+    stops: findStops(state, tripId, trainNumber, latitude, longitude)
+      ?? stations.map((name) => ({ sequence: null, name, latitude: null, longitude: null })),
     stale: lastCheckFailed,
   };
 }

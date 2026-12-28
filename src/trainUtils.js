@@ -93,6 +93,68 @@ export function isVehiclePresentOnSection(routeSection, sectionIndex, stations) 
   return sectionIndex >= startIndex && sectionIndex < endIndex;
 }
 
+export function getStopProgress(stops, currentStopSequence, currentStatus, latitude, longitude) {
+  if (!Array.isArray(stops) || stops.length === 0) return null;
+
+  const reportedStopIndex = Number.isInteger(currentStopSequence)
+    ? stops.findIndex((stop) => stop.sequence === currentStopSequence)
+    : -1;
+  if (reportedStopIndex >= 0) {
+    const isStopped = currentStatus === 1;
+    return {
+      estimated: false,
+      statuses: stops.map((_, index) => (
+        index < reportedStopIndex ? 'passed'
+          : index === reportedStopIndex ? (isStopped ? 'current' : 'next')
+            : index === reportedStopIndex + 1 ? 'next'
+              : 'upcoming'
+      )),
+    };
+  }
+
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude) || stops.length < 2) return null;
+
+  let closestSegmentIndex = -1;
+  let closestDistance = Number.POSITIVE_INFINITY;
+  for (let index = 0; index < stops.length - 1; index += 1) {
+    const start = stops[index];
+    const end = stops[index + 1];
+    if (
+      !Number.isFinite(start.latitude)
+      || !Number.isFinite(start.longitude)
+      || !Number.isFinite(end.latitude)
+      || !Number.isFinite(end.longitude)
+    ) continue;
+
+    const scale = Math.cos(((start.latitude + end.latitude + latitude) / 3) * Math.PI / 180);
+    const startX = start.longitude * scale;
+    const startY = start.latitude;
+    const segmentX = (end.longitude - start.longitude) * scale;
+    const segmentY = end.latitude - start.latitude;
+    const trainX = longitude * scale - startX;
+    const trainY = latitude - startY;
+    const segmentLengthSquared = segmentX ** 2 + segmentY ** 2;
+    if (segmentLengthSquared === 0) continue;
+
+    const progress = Math.max(0, Math.min(1, (trainX * segmentX + trainY * segmentY) / segmentLengthSquared));
+    const distance = (trainX - segmentX * progress) ** 2 + (trainY - segmentY * progress) ** 2;
+    if (distance < closestDistance) {
+      closestDistance = distance;
+      closestSegmentIndex = index;
+    }
+  }
+
+  if (closestSegmentIndex < 0) return null;
+  return {
+    estimated: true,
+    statuses: stops.map((_, index) => (
+      index <= closestSegmentIndex ? 'passed'
+        : index === closestSegmentIndex + 1 ? 'next'
+          : 'upcoming'
+    )),
+  };
+}
+
 export function getLocalDate() {
   const now = new Date();
   const year = now.getFullYear();

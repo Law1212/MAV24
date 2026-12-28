@@ -47,8 +47,24 @@ test('builds ordered station lists from GTFS stops and stop_times', async () => 
 
   const index = await buildTimetableIndex(zip);
   assert.equal(index.stationsByTrainNumber['36423'].length, 2);
+  assert.deepEqual(index.stopsByTrip['trip-1'], [
+    { sequence: 1, name: 'Budapest, Keleti', latitude: 47.498, longitude: 19.04 },
+    { sequence: 2, name: 'Győr', latitude: 47.684, longitude: 17.635 },
+  ]);
   assert.deepEqual(
     findStations(index, null, '36423', 47.50, 19.05),
     ['Budapest, Keleti', 'Győr'],
   );
+});
+
+test('builds station lists when the archive is a Uint8Array', async () => {
+  const zip = await createArchive({
+    'MAV/stops.txt': 'stop_id,stop_name,stop_lat,stop_lon\ns1,Budapest,47.498,19.040',
+    'MAV/trips.txt': 'route_id,service_id,trip_id,trip_short_name\nr1,svc,trip-1,36423',
+    'MAV/stop_times.txt': 'trip_id,stop_id,stop_sequence\ntrip-1,s1,1',
+  });
+
+  assert.deepEqual(await buildStationsByTrip(new Uint8Array(zip)), {
+    'trip-1': ['Budapest'],
+  });
 });
