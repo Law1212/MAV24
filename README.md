@@ -11,8 +11,13 @@ static timetable using the live trip ID, with a train-number fallback when the
 realtime trip ID has no static match. The server checks the ZIP's
 `.last-modified` file before downloading it, and limits ZIP downloads to ten per
 rolling hour. The listed stops are scheduled stops and may not reflect a live
-detour.
+detour. Passed, current, and upcoming stops use the live feed's stop sequence
+when available; otherwise progress is estimated from the reported position and
+scheduled stop coordinates.
 
 <p align="center">
   <img src="public/assets/readme/map.png" alt="Screenshot of the app's map" width="700">
+</p>
+<p align="center">
+  <img src="public/assets/readme/map2.png" alt="Screenshot of the app's map" width="700">
 </p>

@@ -5,6 +5,7 @@ import {
   findComposition,
   getCurrentTrainSection,
   getPresentCoaches,
+  getStopProgress,
   isVehiclePresentOnSection,
 } from './trainUtils.js';
 
@@ -35,6 +36,11 @@ const copy = {
     stationSource: 'Scheduled stops from the MÁV GTFS timetable.',
     stationSourceStale: 'Showing stops from the last cached MÁV GTFS timetable.',
     stationRouteNote: 'Scheduled route only · actual routing may differ.',
+    progressEstimated: 'Progress estimated from the live position.',
+    stopPassed: 'PASSED',
+    stopCurrent: 'CURRENT',
+    stopNext: 'NEXT',
+    stopUpcoming: 'UPCOMING',
     livePositionNote: (time) => `Reported ${time ?? 'time unavailable'} · coordinates from the live feed`,
     vehicleRoute: 'Route',
     vehicleTrip: 'Trip',
@@ -137,6 +143,11 @@ const copy = {
     stationSource: 'Tervezett megállók a MÁV GTFS-menetrendből.',
     stationSourceStale: 'A MÁV GTFS-menetrend utolsó gyorsítótárazott adatai láthatók.',
     stationRouteNote: 'Csak menetrendi útvonal · a tényleges útvonal eltérhet.',
+    progressEstimated: 'A haladás az élő pozíció alapján becsült.',
+    stopPassed: 'ELHAGYTA',
+    stopCurrent: 'ITT ÁLL',
+    stopNext: 'KÖVETKEZŐ',
+    stopUpcoming: 'KÉSŐBBI',
     livePositionNote: (time) => `Jelentve: ${time ?? 'az idő nem érhető el'} · élő koordináták`,
     vehicleRoute: 'Viszonylat',
     vehicleTrip: 'Járat',
@@ -217,13 +228,20 @@ const copy = {
 
 function LiveTrainPanel({
   vehicle,
-  stations,
+  stops,
   stationStatus,
   text,
   detailCardRef,
   onClose,
 }) {
   const reportedAt = formatTimestamp(vehicle.reportedAt, text.locale === 'hu' ? 'hu' : 'en');
+  const stopProgress = getStopProgress(
+    stops,
+    vehicle.currentStopSequence,
+    vehicle.currentStatus,
+    vehicle.latitude,
+    vehicle.longitude,
+  );
 
   return (
     <article className="detail-card" ref={detailCardRef}>
@@ -257,29 +275,39 @@ function LiveTrainPanel({
       <div className="route-stations">
         <div className="route-stations-heading">
           <span>{text.routeStations}</span>
-          <small>{text.stops(stations.length)}</small>
+          <small>{text.stops(stops.length)}</small>
         </div>
         {stationStatus === 'loading' ? (
           <p className="route-note">{text.stationLoading}</p>
-        ) : stations.length > 0 ? (
+        ) : stops.length > 0 ? (
           <ol>
-            {stations.map((station, index) => (
-              <li key={`${station}-${index}`}>
-                <span className="station-marker" aria-hidden="true" />
-                <div className="station-copy">
-                  <small>{index === 0 ? text.from : index === stations.length - 1 ? text.to : ''}</small>
-                  <strong>{station}</strong>
-                </div>
-              </li>
-            ))}
+            {stops.map((stop, index) => {
+              const status = stopProgress?.statuses[index];
+              const statusLabel = status === 'passed' ? text.stopPassed
+                : status === 'current' ? text.stopCurrent
+                  : status === 'next' ? text.stopNext
+                    : status === 'upcoming' ? text.stopUpcoming
+                      : null;
+              return (
+                <li key={`${stop.name}-${index}`} className={status ? `is-${status}` : undefined}>
+                  <span className="station-marker" aria-hidden="true" />
+                  <div className="station-copy">
+                    <small>{index === 0 ? text.from : index === stops.length - 1 ? text.to : ''}</small>
+                    <strong>{stop.name}</strong>
+                    {statusLabel && <small className={`stop-progress is-${status}`}>{statusLabel}</small>}
+                  </div>
+                </li>
+              );
+            })}
           </ol>
         ) : (
           <p className="route-note">{text.stationUnavailable}</p>
         )}
-        {stations.length > 0 && (
+        {stops.length > 0 && (
           <p className="route-note">
             {stationStatus === 'stale' ? text.stationSourceStale : text.stationSource}
-            {' · '}{text.stationRouteNote}
+            {' · '}{stopProgress?.estimated && `${text.progressEstimated} · `}
+            {text.stationRouteNote}
           </p>
         )}
       </div>
@@ -349,7 +377,7 @@ function App() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [clockTime, setClockTime] = useState(() => new Date());
   const [liveVehicles, setLiveVehicles] = useState([]);
-  const [liveStations, setLiveStations] = useState([]);
+  const [liveStops, setLiveStops] = useState([]);
   const [stationStatus, setStationStatus] = useState('idle');
   const [feedStatus, setFeedStatus] = useState('loading');
   const [feedUpdatedAt, setFeedUpdatedAt] = useState(null);
@@ -440,20 +468,20 @@ function App() {
 
   useEffect(() => {
     if (!selectedLiveVehicle) {
-      setLiveStations([]);
+      setLiveStops([]);
       setStationStatus('idle');
       return undefined;
     }
 
     const trainNumber = selectedLiveVehicle.label?.match(/\b\d{3,6}\b/)?.[0];
     if (!selectedLiveVehicle.tripId && !trainNumber) {
-      setLiveStations([]);
+      setLiveStops([]);
       setStationStatus('unavailable');
       return undefined;
     }
 
     const controller = new AbortController();
-    setLiveStations([]);
+    setLiveStops([]);
     setStationStatus('loading');
 
     async function loadStations() {
@@ -470,7 +498,22 @@ function App() {
         if (!Array.isArray(payload.stations) || payload.stations.some((station) => typeof station !== 'string')) {
           throw new Error('The station list response is invalid.');
         }
-        setLiveStations(payload.stations);
+        const stops = Array.isArray(payload.stops)
+          && payload.stops.length === payload.stations.length
+          && payload.stops.every((stop) => (
+            typeof stop.name === 'string'
+            && (stop.sequence == null || Number.isInteger(stop.sequence))
+            && (stop.latitude == null || Number.isFinite(stop.latitude))
+            && (stop.longitude == null || Number.isFinite(stop.longitude))
+          ))
+          ? payload.stops
+          : payload.stations.map((name) => ({
+            name,
+            sequence: null,
+            latitude: null,
+            longitude: null,
+          }));
+        setLiveStops(stops);
         setStationStatus(payload.stale ? 'stale' : payload.stations.length > 0 ? 'ready' : 'unavailable');
       } catch (error) {
         if (error.name !== 'AbortError') setStationStatus('unavailable');
@@ -564,7 +607,7 @@ function App() {
           {selectedLiveVehicle ? (
             <LiveTrainPanel
               vehicle={selectedLiveVehicle}
-              stations={liveStations}
+              stops={liveStops}
               stationStatus={stationStatus}
               text={text}
               detailCardRef={detailCardRef}

@@ -103,12 +103,12 @@ export function getStopProgress(stops, currentStopSequence, currentStatus, latit
     const isStopped = currentStatus === 1;
     return {
       estimated: false,
-      statuses: stops.map((_, index) => (
-        index < reportedStopIndex ? 'passed'
-          : index === reportedStopIndex ? (isStopped ? 'current' : 'next')
-            : index === reportedStopIndex + 1 ? 'next'
-              : 'upcoming'
-      )),
+      statuses: stops.map((_, index) => {
+        if (index < reportedStopIndex) return 'passed';
+        if (index === reportedStopIndex) return isStopped ? 'current' : 'next';
+        if (isStopped && index === reportedStopIndex + 1) return 'next';
+        return 'upcoming';
+      }),
     };
   }
 
@@ -147,11 +147,11 @@ export function getStopProgress(stops, currentStopSequence, currentStatus, latit
   if (closestSegmentIndex < 0) return null;
   return {
     estimated: true,
-    statuses: stops.map((_, index) => (
-      index <= closestSegmentIndex ? 'passed'
-        : index === closestSegmentIndex + 1 ? 'next'
-          : 'upcoming'
-    )),
+    statuses: stops.map((_, index) => {
+      if (index <= closestSegmentIndex) return 'passed';
+      if (index === closestSegmentIndex + 1) return 'next';
+      return 'upcoming';
+    }),
   };
 }
 

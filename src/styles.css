@@ -520,15 +520,24 @@ body, .app-shell { background: #f5f6f2; }
   background: #91b6ff;
   box-shadow: 0 0 0 3px #91b6ff2b;
 }
+.route-stations li.is-passed .station-marker { border-color: #70c68b; background: #70c68b; }
+.route-stations li.is-next .station-marker { border-color: #ffd447; }
+.route-stations li.is-passed:not(:last-child) .station-marker::after { background: #70c68b; }
+.route-stations li.is-passed .station-copy strong { color: #a4b0aa; }
 .station-copy { display: flex; flex: 1; align-items: baseline; gap: 7px; min-width: 0; }
 .station-copy small { color: #8e9ba5; font: 7px 'DM Mono', monospace; letter-spacing: .5px; }
 .station-copy small:empty { display: none; }
-.station-copy strong { overflow: hidden; color: #edf1f4; font-size: 10px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.station-copy strong { flex: 1; overflow: hidden; color: #edf1f4; font-size: 10px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .current-stop {
   color: #a9c5ff;
   font: 500 7px 'DM Mono', monospace;
   letter-spacing: .5px;
 }
+.stop-progress { flex: none; }
+.stop-progress.is-passed { color: #70c68b; }
+.stop-progress.is-current { color: #a9c5ff; }
+.stop-progress.is-next { color: #ffd447; }
+.stop-progress.is-upcoming { color: #84929d; }
 .credits { justify-content: flex-end; }
 @media (max-width: 760px) {
   .map-search { top: 11px; right: 11px; width: min(260px, calc(100% - 22px)); }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import yazl from 'yazl';
-import { buildStationsByTrip, buildTimetableIndex, findStations } from './staticTimetable.js';
+import { buildStationsByTrip, buildTimetableIndex, findStations, findStops } from './staticTimetable.js';
 
 function createArchive(files) {
   return new Promise((resolve, reject) => {
@@ -54,6 +54,14 @@ test('builds ordered station lists from GTFS stops and stop_times', async () => 
   assert.deepEqual(
     findStations(index, null, '36423', 47.50, 19.05),
     ['Budapest, Keleti', 'Győr'],
+  );
+  assert.deepEqual(
+    findStops(index, 'trip-1', '36423', 47.50, 19.05),
+    index.stopsByTrip['trip-1'],
+  );
+  assert.deepEqual(
+    findStops(index, null, '36423', 47.50, 19.05),
+    index.stopsByTrip['trip-1'],
   );
 });
 

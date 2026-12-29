@@ -22,6 +22,8 @@ test('decodes positioned vehicles and falls back to the feed timestamp', () => {
       vehicle: {
         trip: { tripId: 'trip-1', routeId: 'IC' },
         position: { latitude: 47.5, longitude: 19.1 },
+        currentStopSequence: 2,
+        currentStatus: 2,
         vehicle: { id: 'vehicle-1', label: 'IC 123' },
       },
     },
@@ -37,6 +39,8 @@ test('decodes positioned vehicles and falls back to the feed timestamp', () => {
     routeId: 'IC',
     tripId: 'trip-1',
     latitude: 47.5,
+    currentStopSequence: 2,
+    currentStatus: 2,
     reportedAt: result.feedTimestamp,
   });
   assert.ok(Math.abs(longitude - 19.1) < 0.00001);

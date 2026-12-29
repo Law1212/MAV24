@@ -251,11 +251,12 @@ async function refreshCache(state) {
     await saveCache(state);
     const zipResponse = await fetchMavFile(timetableUrl, 60_000);
     const zipBytes = new Uint8Array(await zipResponse.arrayBuffer());
-    const { stationsByTrip, stationsByTrainNumber } = await buildTimetableIndex(zipBytes);
+    const { stationsByTrip, stopsByTrip, stationsByTrainNumber } = await buildTimetableIndex(zipBytes);
 
     state.initialized = true;
     state.lastModified = modified;
     state.stationsByTrip = stationsByTrip;
+    state.stopsByTrip = stopsByTrip;
     state.stationsByTrainNumber = stationsByTrainNumber;
     await saveCache(state);
     lastCheckFailed = false;
