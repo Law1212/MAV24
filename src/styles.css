@@ -141,6 +141,21 @@ button { color: inherit; }
 .no-composition strong { font-size: 11px; color: #e6e8e8; }
 .no-composition > span:last-child, .no-coaches { color: #a4adae; font-size: 10px; line-height: 1.5; }
 .no-coaches { padding: 14px 0; }
+.vagonweb-compositions { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
+.vagonweb-train { display: flex; flex-direction: column; gap: 8px; }
+.vagonweb-train-heading, .vagonweb-formation-heading { display: flex; flex-direction: column; gap: 3px; }
+.vagonweb-train-heading strong, .vagonweb-formation-heading strong { color: #e3e6e6; font-size: 10px; }
+.vagonweb-train-heading span, .vagonweb-formation-heading small, .vagonweb-validity { color: #a4adae; font-size: 9px; }
+.vagonweb-formation { padding: 9px; border: 1px solid #3b4244; border-radius: 4px; }
+.vagonweb-formation-heading { flex-direction: row; align-items: baseline; justify-content: space-between; }
+.vagonweb-vehicles { list-style: none; margin: 7px 0; padding: 0; }
+.vagonweb-vehicles li { display: flex; gap: 8px; padding: 6px 0; border-top: 1px solid #343a3d; }
+.vagonweb-position { flex: 0 0 18px; color: #98a1a2; font: 9px 'DM Mono', monospace; }
+.vagonweb-vehicles li div { display: flex; min-width: 0; flex-direction: column; gap: 3px; }
+.vagonweb-vehicles li strong { color: #e3e6e6; font-size: 9px; }
+.vagonweb-vehicles li div span { color: #a4adae; font-size: 8px; line-height: 1.4; }
+.vagonweb-attribution { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 5px; border-top: 1px solid #343a3d; padding-top: 7px; color: #a4adae; font-size: 8px; }
+.vagonweb-attribution a { color: #a9c5ff; }
 .credits { padding: 8px 17px; display: flex; justify-content: space-between; gap: 20px; background: #17191b; color: #9da5a6; font-size: 8px; line-height: 1.5; border-top: 1px solid #343a3d; }
 .credits span:first-child { max-width: 850px; }
 .credits span:last-child { white-space: nowrap; }
@@ -393,6 +408,13 @@ body, .app-shell { background: #f5f6f2; }
 .train-sidebar .no-composition { border-color: #53616b; }
 .train-sidebar .no-composition strong { color: #edf1f4; }
 .train-sidebar .no-composition > span:last-child, .train-sidebar .no-coaches { color: #aab5bf; }
+.train-sidebar .vagonweb-formation { border-color: #3c4650; }
+.train-sidebar .vagonweb-train-heading strong, .train-sidebar .vagonweb-formation-heading strong,
+.train-sidebar .vagonweb-vehicles li strong { color: #edf1f4; }
+.train-sidebar .vagonweb-train-heading span, .train-sidebar .vagonweb-formation-heading small,
+.train-sidebar .vagonweb-validity, .train-sidebar .vagonweb-vehicles li div span,
+.train-sidebar .vagonweb-attribution { color: #aab5bf; }
+.train-sidebar .vagonweb-vehicles li, .train-sidebar .vagonweb-attribution { border-color: #3a444c; }
 .train-list { flex: 0 0 auto; max-height: 185px; }
 .train-sidebar .sidebar-foot { margin-top: 15px; }
 .map-label { left: 18px; }

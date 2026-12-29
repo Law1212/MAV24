@@ -31,6 +31,15 @@ const copy = {
     livePlaceholder: 'Not available yet',
     livePlaceholderTitle: 'Trip details coming soon',
     livePlaceholderDescription: 'Additional service and composition details are not available yet.',
+    compositionLoading: 'Looking up the planned composition…',
+    compositionUnavailable: 'No planned composition is listed for this train and date.',
+    compositionLookupFailed: 'The planned composition could not be loaded.',
+    compositionKeyMissing: 'The VagonWeb API key is not configured on the server.',
+    compositionFormation: (count) => `${count} vehicles`,
+    compositionAlternative: 'Alternative',
+    compositionLocked: 'Not available to passengers',
+    compositionAttribution: (addedBy) => `Zdroj dat: vagonWEB.cz (${addedBy})`,
+    compositionSource: 'Open on VagonWeb',
     stationLoading: 'Loading stations from the MÁV timetable…',
     stationUnavailable: 'Station list is not available for this trip.',
     stationSource: 'Scheduled stops from the MÁV GTFS timetable.',
@@ -138,6 +147,15 @@ const copy = {
     livePlaceholder: 'Egyelőre nem érhető el',
     livePlaceholderTitle: 'A járat további adatai később érkeznek',
     livePlaceholderDescription: 'A járat- és kocsisorrend-adatok egyelőre nem érhetők el.',
+    compositionLoading: 'A tervezett kocsisorrend betöltése…',
+    compositionUnavailable: 'Ehhez a vonathoz és dátumhoz nincs kocsisorrend megadva.',
+    compositionLookupFailed: 'A tervezett kocsisorrendet nem sikerült betölteni.',
+    compositionKeyMissing: 'A VagonWeb API-kulcs nincs beállítva a szerveren.',
+    compositionFormation: (count) => `${count} jármű`,
+    compositionAlternative: 'Alternatíva',
+    compositionLocked: 'Utasok számára nem elérhető',
+    compositionAttribution: (addedBy) => `Zdroj dat: vagonWEB.cz (${addedBy})`,
+    compositionSource: 'Megnyitás a VagonWeben',
     stationLoading: 'Állomások betöltése a MÁV menetrendjéből…',
     stationUnavailable: 'Ehhez a járathoz nem érhető el állomáslista.',
     stationSource: 'Tervezett megállók a MÁV GTFS-menetrendből.',
@@ -230,6 +248,8 @@ function LiveTrainPanel({
   vehicle,
   stops,
   stationStatus,
+  compositionData,
+  compositionStatus,
   text,
   detailCardRef,
   onClose,
@@ -315,14 +335,85 @@ function LiveTrainPanel({
       <div className="composition-heading">
         <div>
           <div className="detail-kicker">{text.composition}</div>
-          <span className="composition-subtitle">{text.livePlaceholder}</span>
+          <span className="composition-subtitle">{vehicle.label || text.liveNamePlaceholder}</span>
         </div>
       </div>
-      <div className="no-composition">
-        <span className="no-composition-icon">⌁</span>
-        <strong>{text.livePlaceholderTitle}</strong>
-        <span>{text.livePlaceholderDescription}</span>
-      </div>
+      {compositionStatus === 'ready' && compositionData?.trains?.length > 0 ? (
+        <div className="vagonweb-compositions">
+          {compositionData.trains.map((train, trainIndex) => {
+            const designation = train.designations?.find((item) => item.number === vehicle.label?.match(/\b\d{1,6}\b/)?.[0])
+              ?? train.designations?.[0];
+            const trainName = [
+              designation?.category,
+              designation?.number,
+              designation?.name,
+            ].filter(Boolean).join(' ');
+            return (
+              <section className="vagonweb-train" key={`${train.url}-${trainIndex}`}>
+                <div className="vagonweb-train-heading">
+                  <strong>{trainName || vehicle.label || text.liveNamePlaceholder}</strong>
+                  {(train.origin || train.destination) && (
+                    <span>{[train.origin, train.destination].filter(Boolean).join(' – ')}</span>
+                  )}
+                </div>
+                {(train.formations ?? []).map((formation, formationIndex) => (
+                  <div className="vagonweb-formation" key={`${formation.updated ?? ''}-${formation.section ?? ''}-${formationIndex}`}>
+                    <div className="vagonweb-formation-heading">
+                      <strong>{formation.section || formation.validity || text.composition}</strong>
+                      <small>{text.compositionFormation(formation.vehicles?.length ?? 0)}</small>
+                    </div>
+                    {formation.validity && formation.section && (
+                      <div className="vagonweb-validity">{formation.validity}</div>
+                    )}
+                    <ol className="vagonweb-vehicles">
+                      {(formation.vehicles ?? []).map((item, index) => (
+                        <li key={`${item.position}-${item.type}-${index}`}>
+                          <span className="vagonweb-position">{item.position}</span>
+                          <div>
+                            <strong>{[item.coach_number, item.type, item.code].filter(Boolean).join(' · ')}</strong>
+                            <span>
+                              {[item.operator, item.series, ...(item.classes ?? []), item.section]
+                                .filter(Boolean).join(' · ')}
+                              {item.alternative && ` · ${text.compositionAlternative}`}
+                              {item.locked && ` · ${text.compositionLocked}`}
+                            </span>
+                          </div>
+                        </li>
+                      ))}
+                    </ol>
+                    {formation.note && <p className="vagonweb-validity">{formation.note}</p>}
+                    <div className="vagonweb-attribution">
+                      {typeof formation.added_by === 'string' && formation.added_by.trim() ? (
+                        <span>{text.compositionAttribution(formation.added_by)}</span>
+                      ) : (
+                        <span>{text.compositionLookupFailed}</span>
+                      )}
+                      {train.url && (
+                        <a href={train.url} target="_blank" rel="noreferrer">{text.compositionSource} ↗</a>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </section>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="no-composition">
+          <span className="no-composition-icon">⌁</span>
+          <strong>
+            {compositionStatus === 'loading' ? text.compositionLoading
+              : compositionStatus === 'notConfigured' ? text.compositionKeyMissing
+                : compositionStatus === 'error' ? text.compositionLookupFailed
+                  : text.noComposition}
+          </strong>
+          {compositionStatus !== 'loading' && (
+            <span>{compositionStatus === 'ready' || compositionStatus === 'empty'
+              ? text.compositionUnavailable
+              : text.livePlaceholderDescription}</span>
+          )}
+        </div>
+      )}
     </article>
   );
 }
@@ -368,6 +459,18 @@ function formatTimestamp(value, language) {
   }).format(date);
 }
 
+function getVagonWebDate(value) {
+  const date = value ? new Date(value) : new Date();
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Europe/Budapest',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(date);
+  const dateParts = Object.fromEntries(parts.map(({ type, value: part }) => [type, part]));
+  return `${dateParts.year}-${dateParts.month}-${dateParts.day}`;
+}
+
 function App() {
   const [language, setLanguage] = useState('en');
   const [selectedTrainNumber, setSelectedTrainNumber] = useState(null);
@@ -379,6 +482,8 @@ function App() {
   const [liveVehicles, setLiveVehicles] = useState([]);
   const [liveStops, setLiveStops] = useState([]);
   const [stationStatus, setStationStatus] = useState('idle');
+  const [liveComposition, setLiveComposition] = useState(null);
+  const [compositionStatus, setCompositionStatus] = useState('idle');
   const [feedStatus, setFeedStatus] = useState('loading');
   const [feedUpdatedAt, setFeedUpdatedAt] = useState(null);
   const detailCardRef = useRef(null);
@@ -387,6 +492,9 @@ function App() {
   const text = copy[language];
   const selectedTrain = trains.find((train) => train.trainNumber === selectedTrainNumber);
   const selectedLiveVehicle = liveVehicles.find((vehicle) => vehicle.id === selectedLiveVehicleId);
+  const selectedLiveServiceDate = selectedLiveVehicle
+    ? getVagonWebDate(selectedLiveVehicle.reportedAt)
+    : null;
   const hasSelection = Boolean(selectedTrain || selectedLiveVehicle);
   const matchingTrains = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase();
@@ -529,6 +637,62 @@ function App() {
   ]);
 
   useEffect(() => {
+    if (!selectedLiveVehicle) {
+      setLiveComposition(null);
+      setCompositionStatus('idle');
+      return undefined;
+    }
+
+    const trainNumber = selectedLiveVehicle.label?.match(/\b\d{1,6}\b/)?.[0];
+    if (!trainNumber) {
+      setLiveComposition(null);
+      setCompositionStatus('unavailable');
+      return undefined;
+    }
+
+    const controller = new AbortController();
+    setLiveComposition(null);
+    setCompositionStatus('loading');
+
+    async function loadComposition() {
+      try {
+        const params = new URLSearchParams({
+          operator: 'MÁV',
+          number: trainNumber,
+          date: selectedLiveServiceDate,
+        });
+        const response = await fetch(`/api/vagonweb/composition?${params}`, {
+          signal: controller.signal,
+        });
+        const payload = await response.json();
+        if (!response.ok) {
+          const error = new Error(payload.error ?? 'Composition lookup failed.');
+          error.code = payload.code;
+          throw error;
+        }
+        if (!Array.isArray(payload.trains)) {
+          throw new Error('The composition response is invalid.');
+        }
+        setLiveComposition(payload);
+        const hasFormations = payload.trains.some((train) => (
+          Array.isArray(train.formations) && train.formations.length > 0
+        ));
+        setCompositionStatus(hasFormations ? 'ready' : 'empty');
+      } catch (error) {
+        if (error.name === 'AbortError') return;
+        setCompositionStatus(error.code === 'not_configured' ? 'notConfigured' : 'error');
+      }
+    }
+
+    loadComposition();
+    return () => controller.abort();
+  }, [
+    selectedLiveVehicle?.id,
+    selectedLiveVehicle?.label,
+    selectedLiveServiceDate,
+  ]);
+
+  useEffect(() => {
     const intervalId = window.setInterval(() => setClockTime(new Date()), 30_000);
     return () => window.clearInterval(intervalId);
   }, []);
@@ -609,6 +773,8 @@ function App() {
               vehicle={selectedLiveVehicle}
               stops={liveStops}
               stationStatus={stationStatus}
+              compositionData={liveComposition}
+              compositionStatus={compositionStatus}
               text={text}
               detailCardRef={detailCardRef}
               onClose={() => setSelectedLiveVehicleId(null)}

@@ -15,6 +15,20 @@ detour. Passed, current, and upcoming stops use the live feed's stop sequence
 when available; otherwise progress is estimated from the reported position and
 scheduled stop coordinates.
 
+## VagonWeb planned compositions
+
+The live-train panel looks up the selected train's planned formation from the
+VagonWeb JSON API for the date of its reported position. The server sends the
+`VAGONWEB_API_KEY` from its environment; the key is never sent to the browser.
+Set it in the ignored root `.env` file (see [.env.example](./.env.example)) and
+restart the server. Do not commit the key. If a key has been shared publicly,
+revoke it and create a replacement.
+
+VagonWeb data currently covers seven days in the past through 30 days ahead.
+Results are cached by operator, train number, and date for six hours to limit API
+usage. Each displayed formation includes the required VagonWeb source attribution
+and contributor name (`added_by`).
+
 <p align="center">
   <img src="public/assets/readme/map.png" alt="Screenshot of the app's map" width="700">
 </p>

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { decodeVehiclePositions } from './gtfs.js';
 import { getTripStations } from './staticTimetable.js';
+import { getVagonWebComposition } from './vagonweb.js';
 
 const app = express();
 const refreshIntervalMs = 15_000;
@@ -130,6 +131,38 @@ app.get('/api/trip-stations', async (request, response) => {
     }
     console.error('MÁV station lookup failed:', error);
     response.status(500).json({ code: 'server_error', error: 'Unable to load stations for this train.' });
+  }
+});
+
+app.get('/api/vagonweb/composition', async (request, response) => {
+  response.set('Cache-Control', 'private, max-age=300');
+  const { operator, number, date } = request.query;
+  const validOperator = typeof operator === 'string' && /^[\p{L}\d.-]{2,20}$/u.test(operator);
+  const validNumber = typeof number === 'string' && /^\d{1,6}$/.test(number);
+  const validDate = typeof date === 'string'
+    && /^\d{4}-\d{2}-\d{2}$/.test(date)
+    && !Number.isNaN(Date.parse(`${date}T00:00:00Z`))
+    && new Date(`${date}T00:00:00Z`).toISOString().slice(0, 10) === date;
+  if (!validOperator || !validNumber || !validDate) {
+    response.status(400).json({
+      code: 'invalid_composition_lookup',
+      error: 'A valid operator, train number, and YYYY-MM-DD date are required.',
+    });
+    return;
+  }
+
+  try {
+    response.json(await getVagonWebComposition({ operator, number, date }));
+  } catch (error) {
+    if (Number.isInteger(error.statusCode)) {
+      response.status(error.statusCode).json({ code: error.code, error: error.message });
+      return;
+    }
+    console.error('VagonWeb composition lookup failed:', error);
+    response.status(500).json({
+      code: 'server_error',
+      error: 'Unable to load this train composition.',
+    });
   }
 });
 
