@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { decodeVehiclePositions } from './gtfs.js';
+import { shouldRetainPreviousPositions } from './feedSnapshot.js';
 import { getTripStations } from './staticTimetable.js';
 import { getVagonWebComposition } from './vagonweb.js';
 
@@ -15,7 +16,7 @@ const distDirectory = path.join(projectDirectory, '..', 'dist');
 
 let cachedSnapshot = null;
 let lastAttemptAt = 0;
-let lastRefreshFailed = false;
+let lastRefreshStale = false;
 let refreshInFlight = null;
 
 class FeedError extends Error {
@@ -55,7 +56,7 @@ async function getFeedSnapshot() {
 
   if (Date.now() - lastAttemptAt < refreshIntervalMs) {
     if (cachedSnapshot) {
-      return { ...cachedSnapshot, stale: lastRefreshFailed };
+      return { ...cachedSnapshot, stale: lastRefreshStale };
     }
     throw new FeedError('The feed is temporarily unavailable; retry shortly.', 503, 'retry_later');
   }
@@ -63,12 +64,17 @@ async function getFeedSnapshot() {
   lastAttemptAt = Date.now();
   refreshInFlight = refreshFeed()
     .then((snapshot) => {
+      if (shouldRetainPreviousPositions(cachedSnapshot, snapshot)) {
+        lastRefreshStale = true;
+        console.warn('MÁV feed returned no positioned vehicles; retaining the recent snapshot temporarily.');
+        return { ...cachedSnapshot, stale: true };
+      }
       cachedSnapshot = snapshot;
-      lastRefreshFailed = false;
+      lastRefreshStale = false;
       return snapshot;
     })
     .catch((error) => {
-      lastRefreshFailed = true;
+      lastRefreshStale = true;
       console.error('MÁV GTFS-RT refresh failed:', error.message);
       if (cachedSnapshot) return { ...cachedSnapshot, stale: true };
       if (error instanceof FeedError) throw error;

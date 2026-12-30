@@ -334,17 +334,23 @@ body, .app-shell { background: #f5f6f2; }
 .train-marker.is-late:not(.is-selected) .train-window { fill: #fff1ad; }
 
 .workspace {
+  position: relative;
   height: auto;
   min-height: 0;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
 }
-.workspace.has-selection { grid-template-columns: minmax(340px, 390px) minmax(0, 1fr); }
 .app-shell { height: 100dvh; }
 .train-sidebar {
+  position: absolute;
+  inset: 18px auto 18px 18px;
+  z-index: 1002;
+  width: min(390px, calc(100% - 36px));
   overflow-y: auto;
   min-height: 0;
-  padding: 18px 17px 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
   scrollbar-color: #53606b #20262c;
 }
 .sidebar-heading { padding: 0 3px; }
@@ -355,7 +361,7 @@ body, .app-shell { background: #f5f6f2; }
   width: auto;
   max-height: none;
   overflow: visible;
-  margin: 15px 0 18px;
+  margin: 0;
   padding: 15px;
   border: 1px solid #3b4650;
   border-radius: 12px;
@@ -421,16 +427,17 @@ body, .app-shell { background: #f5f6f2; }
 .map-zoom-note { bottom: 18px; left: 18px; top: auto; }
 .map-stage { min-height: 0; }
 
-@media (max-width: 1050px) and (min-width: 761px) {
-  .workspace.has-selection { grid-template-columns: minmax(340px, 390px) minmax(0, 1fr); }
-}
 @media (max-width: 760px) {
   .app-shell { height: auto; min-height: 100vh; overflow: visible; }
-  .workspace { height: auto; min-height: 0; grid-template-rows: auto auto; }
-  .train-sidebar { max-height: 69vh; padding: 16px 14px 0; }
-  .train-sidebar .detail-card { margin: 12px 0 14px; }
+  .workspace { height: 65vh; min-height: 520px; grid-template-rows: minmax(0, 1fr); }
+  .train-sidebar {
+    inset: auto 12px 12px;
+    width: auto;
+    max-height: 52%;
+  }
+  .train-sidebar .detail-card { margin: 0; }
   .train-list { max-height: 165px; margin-right: -14px; margin-left: -14px; padding-right: 14px; padding-left: 14px; }
-  .map-stage { min-height: 65vh; height: 65vh; }
+  .map-stage { position: absolute; inset: 0; min-height: 0; height: 100%; }
   .map-label { top: 11px; left: 11px; }
   .map-zoom-note { top: 48px; bottom: auto; left: 11px; }
 }

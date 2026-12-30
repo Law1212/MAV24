@@ -13,7 +13,9 @@ realtime trip ID has no static match. The server checks the ZIP's
 rolling hour. The listed stops are scheduled stops and may not reflect a live
 detour. Passed, current, and upcoming stops use the live feed's stop sequence
 when available; otherwise progress is estimated from the reported position and
-scheduled stop coordinates.
+scheduled stop coordinates. If a live-feed refresh briefly contains no positioned
+vehicles, the server keeps the latest positions marked stale for up to one minute
+instead of clearing the map immediately.
 
 ## VagonWeb planned compositions
 

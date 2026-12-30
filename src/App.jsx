@@ -22,7 +22,7 @@ const copy = {
     feedUnavailable: 'Live train positions are unavailable. Check the server configuration.',
     feedNotConfigured: 'The MÁV feed key is not configured on the server.',
     feedUpdated: (time) => `Feed updated ${time ?? 'recently'} · refreshes every 15 seconds.`,
-    feedStale: (time) => `Feed refresh failed · showing the last update from ${time ?? 'an unknown time'}.`,
+    feedStale: (time) => `Live positions temporarily unavailable · showing the last update from ${time ?? 'an unknown time'}.`,
     noLiveVehicles: (time) => `No train positions reported · last feed update ${time ?? 'unavailable'}.`,
     liveDetails: 'LIVE TRAIN',
     liveStatus: 'POSITION REPORTED',
@@ -138,7 +138,7 @@ const copy = {
     feedUnavailable: 'Az élő vonatpozíciók nem érhetők el. Ellenőrizd a szerver beállításait.',
     feedNotConfigured: 'A MÁV-adatfolyam kulcsa nincs beállítva a szerveren.',
     feedUpdated: (time) => `Adatfrissítés: ${time ?? 'nemrég'} · frissítés 15 másodpercenként.`,
-    feedStale: (time) => `Sikertelen frissítés · az utolsó adat: ${time ?? 'ismeretlen időpont'}.`,
+    feedStale: (time) => `Az élő pozíciók átmenetileg nem érhetők el · az utolsó adat: ${time ?? 'ismeretlen időpont'}.`,
     noLiveVehicles: (time) => `Nincs jelentett vonatpozíció · utolsó adatfrissítés: ${time ?? 'nem érhető el'}.`,
     liveDetails: 'ÉLŐ VONAT',
     liveStatus: 'JELENTETT POZÍCIÓ',
@@ -418,13 +418,13 @@ function LiveTrainPanel({
   );
 }
 
-function MapResizeHandler({ hasSelection }) {
+function MapResizeHandler() {
   const map = useMap();
 
   useEffect(() => {
     const timeoutId = window.setTimeout(() => map.invalidateSize({ pan: false }), 250);
     return () => window.clearTimeout(timeoutId);
-  }, [hasSelection, map]);
+  }, [map]);
 
   return null;
 }
@@ -948,7 +948,7 @@ function App() {
 
         <section className="map-stage" aria-label={text.mapAria}>
           <MapContainer center={[47.16, 19.45]} zoom={7} minZoom={6} maxZoom={12} scrollWheelZoom zoomControl={false}>
-            <MapResizeHandler hasSelection={hasSelection} />
+            <MapResizeHandler />
             <TileLayer
               attribution={`&copy; <a href="https://www.openstreetmap.org/copyright">${text.mapAttribution}</a>`}
               url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
