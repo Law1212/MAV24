@@ -614,6 +614,38 @@ body, .app-shell { background: #f5f6f2; }
   border-radius: 4px;
   object-fit: cover;
 }
+.coach-photo-thumb.is-diagram {
+  padding: 3px;
+  background: #202a33;
+  object-fit: contain;
+}
+.live-composition-lineups {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 15px;
+}
+.live-composition-lineups .coach-lineup { margin-bottom: 0; }
+.live-vehicle-list { max-height: none; overflow: visible; }
+.live-vehicle-row { align-items: start; }
+.live-vehicle-row .coach-copy > span { line-height: 1.4; }
+.live-vehicle-row .coach-copy > a { align-self: flex-start; }
+.live-alternative-label,
+.lineup-alternatives {
+  color: #d3c181;
+  font-size: 8px;
+}
+.live-locked-label { color: #e4b575; font-size: 8px; }
+.live-photo-status { color: #e4b575; font-size: 8px; line-height: 1.4; }
+.lineup-alternatives { font-family: 'DM Sans', sans-serif; }
+.live-vehicle-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 8px;
+}
+.live-vehicle-notes strong { color: #e0e6ea; }
+.live-vehicle-notes span { line-height: 1.4; }
 .coach-lineup {
   margin: 0 0 14px;
   padding: 10px 0 9px;
@@ -690,6 +722,12 @@ body, .app-shell { background: #f5f6f2; }
   background: transparent;
   object-fit: contain;
 }
+.lineup-credit {
+  color: #a9c5ff;
+  font-size: 7px;
+  text-decoration: none;
+}
+.lineup-credit:hover { text-decoration: underline; }
 .lineup-coach strong {
   max-width: 100%;
   overflow: hidden;

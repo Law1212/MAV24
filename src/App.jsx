@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CircleMarker, MapContainer, TileLayer, ZoomControl, useMap } from 'react-leaflet';
 import { coachTypes, compositions, trains } from './data.js';
+import { getLiveVehiclePresentation, groupVehiclesByPosition } from './compositionUtils.js';
 import {
   findComposition,
   getCurrentTrainSection,
@@ -35,11 +36,47 @@ const copy = {
     compositionUnavailable: 'No planned composition is listed for this train and date.',
     compositionLookupFailed: 'The planned composition could not be loaded.',
     compositionKeyMissing: 'The VagonWeb API key is not configured on the server.',
-    compositionFormation: (count) => `${count} vehicles`,
+    compositionFormation: (count) => `${count} ${count === 1 ? 'vehicle' : 'vehicles'}`,
     compositionAlternative: 'Alternative',
     compositionLocked: 'Not available to passengers',
+    vehicleAvailability: 'Passenger access',
     compositionAttribution: (addedBy) => `Zdroj dat: vagonWEB.cz (${addedBy})`,
     compositionSource: 'Open on VagonWeb',
+    compositionAlternatives: (count) => `${count} possible variants`,
+    vehiclePosition: (position) => `Position ${position}`,
+    vehicleOperator: 'Operator',
+    vehicleSeries: 'Series',
+    vehicleClassesLabel: 'Classes',
+    vehicleClasses: { first: '1st class', second: '2nd class', third: '3rd class' },
+    vehicleNotes: 'Vehicle notes',
+    noVehiclesListed: 'No vehicles are listed for this formation.',
+    formationUpdated: 'Composition updated',
+    vehiclePhotos: 'Vehicle photos on VagonWeb',
+    vehicleDiagramCredit: 'Exterior diagram: vonatosszeallitas.hu',
+    galleryPhotoUnavailable: 'No credited gallery photo found; showing the vehicle illustration.',
+    galleryPhotoFailed: (reason) => `Could not load a VagonWeb photo: ${reason}. Showing the vehicle illustration.`,
+    vagonwebFeatures: {
+      air_conditioning: 'Air conditioning',
+      bicycles: 'Bicycle space',
+      bicycles_limited: 'Limited bicycle space',
+      low_floor: 'Low floor',
+      wheelchair_low_floor: 'Accessible low floor',
+      wheelchair_space: 'Wheelchair space',
+      wheelchair_lift: 'Wheelchair lift',
+      wheelchair_ramp: 'Wheelchair ramp',
+      compartments: 'Compartments',
+      open_saloon: 'Open saloon',
+      sleeping_car: 'Sleeping car',
+      couchette_car: 'Couchette car',
+      restaurant: 'Restaurant',
+      bistro: 'Bistro',
+      bar: 'Bar',
+      vending_machine: 'Vending machine',
+      play_area: 'Play area',
+      family_seats: 'Family seating',
+      prams: 'Pram space',
+      luggage: 'Luggage space',
+    },
     stationLoading: 'Loading stations from the MÁV timetable…',
     stationUnavailable: 'Station list is not available for this trip.',
     stationSource: 'Scheduled stops from the MÁV GTFS timetable.',
@@ -154,8 +191,44 @@ const copy = {
     compositionFormation: (count) => `${count} jármű`,
     compositionAlternative: 'Alternatíva',
     compositionLocked: 'Utasok számára nem elérhető',
+    vehicleAvailability: 'Utasforgalom',
     compositionAttribution: (addedBy) => `Zdroj dat: vagonWEB.cz (${addedBy})`,
     compositionSource: 'Megnyitás a VagonWeben',
+    compositionAlternatives: (count) => `${count} lehetséges változat`,
+    vehiclePosition: (position) => `${position}. hely`,
+    vehicleOperator: 'Üzemeltető',
+    vehicleSeries: 'Sorozat',
+    vehicleClassesLabel: 'Osztályok',
+    vehicleClasses: { first: '1. osztály', second: '2. osztály', third: '3. osztály' },
+    vehicleNotes: 'Jármű megjegyzések',
+    noVehiclesListed: 'Ehhez az összeállításhoz nincs jármű megadva.',
+    formationUpdated: 'Összeállítás frissítve',
+    vehiclePhotos: 'Járműfotók a VagonWeben',
+    vehicleDiagramCredit: 'Külső járműábra: vonatosszeallitas.hu',
+    galleryPhotoUnavailable: 'Nem található szerzővel megjelölt fotó; a jármű ábrája látható.',
+    galleryPhotoFailed: (reason) => `A VagonWeb-fotó nem tölthető be: ${reason}. A jármű ábrája látható.`,
+    vagonwebFeatures: {
+      air_conditioning: 'Légkondicionáló',
+      bicycles: 'Kerékpárhely',
+      bicycles_limited: 'Korlátozott kerékpárhely',
+      low_floor: 'Alacsonypadlós',
+      wheelchair_low_floor: 'Kerekesszékkel használható alacsonypadló',
+      wheelchair_space: 'Kerekesszékes hely',
+      wheelchair_lift: 'Kerekesszék-emelő',
+      wheelchair_ramp: 'Kerekesszék-rámpa',
+      compartments: 'Fülkés elrendezés',
+      open_saloon: 'Légterű elrendezés',
+      sleeping_car: 'Hálókocsi',
+      couchette_car: 'Fekvőhelyes kocsi',
+      restaurant: 'Étterem',
+      bistro: 'Bisztró',
+      bar: 'Bár',
+      vending_machine: 'Italautomata',
+      play_area: 'Játszósarok',
+      family_seats: 'Családi ülőhelyek',
+      prams: 'Babakocsihely',
+      luggage: 'Csomagtér',
+    },
     stationLoading: 'Állomások betöltése a MÁV menetrendjéből…',
     stationUnavailable: 'Ehhez a járathoz nem érhető el állomáslista.',
     stationSource: 'Tervezett megállók a MÁV GTFS-menetrendből.',
@@ -292,6 +365,21 @@ function LiveTrainPanel({
         <small>{text.livePositionNote(reportedAt)}</small>
       </div>
 
+      {compositionStatus === 'ready' && compositionData?.trains?.length > 0 && (
+        <div className="live-composition-lineups">
+          {compositionData.trains.map((train, trainIndex) => (
+            (train.formations ?? []).map((formation, formationIndex) => (
+              <LiveFormationLineup
+                key={`${train.url}-${formation.updated ?? ''}-${formation.section ?? ''}-${trainIndex}-${formationIndex}`}
+                formation={formation}
+                trainName={getCompositionTrainName(train, vehicle.label)}
+                text={text}
+              />
+            ))
+          ))}
+        </div>
+      )}
+
       <div className="route-stations">
         <div className="route-stations-heading">
           <span>{text.routeStations}</span>
@@ -341,13 +429,7 @@ function LiveTrainPanel({
       {compositionStatus === 'ready' && compositionData?.trains?.length > 0 ? (
         <div className="vagonweb-compositions">
           {compositionData.trains.map((train, trainIndex) => {
-            const designation = train.designations?.find((item) => item.number === vehicle.label?.match(/\b\d{1,6}\b/)?.[0])
-              ?? train.designations?.[0];
-            const trainName = [
-              designation?.category,
-              designation?.number,
-              designation?.name,
-            ].filter(Boolean).join(' ');
+            const trainName = getCompositionTrainName(train, vehicle.label);
             return (
               <section className="vagonweb-train" key={`${train.url}-${trainIndex}`}>
                 <div className="vagonweb-train-heading">
@@ -357,42 +439,13 @@ function LiveTrainPanel({
                   )}
                 </div>
                 {(train.formations ?? []).map((formation, formationIndex) => (
-                  <div className="vagonweb-formation" key={`${formation.updated ?? ''}-${formation.section ?? ''}-${formationIndex}`}>
-                    <div className="vagonweb-formation-heading">
-                      <strong>{formation.section || formation.validity || text.composition}</strong>
-                      <small>{text.compositionFormation(formation.vehicles?.length ?? 0)}</small>
-                    </div>
-                    {formation.validity && formation.section && (
-                      <div className="vagonweb-validity">{formation.validity}</div>
-                    )}
-                    <ol className="vagonweb-vehicles">
-                      {(formation.vehicles ?? []).map((item, index) => (
-                        <li key={`${item.position}-${item.type}-${index}`}>
-                          <span className="vagonweb-position">{item.position}</span>
-                          <div>
-                            <strong>{[item.coach_number, item.type, item.code].filter(Boolean).join(' · ')}</strong>
-                            <span>
-                              {[item.operator, item.series, ...(item.classes ?? []), item.section]
-                                .filter(Boolean).join(' · ')}
-                              {item.alternative && ` · ${text.compositionAlternative}`}
-                              {item.locked && ` · ${text.compositionLocked}`}
-                            </span>
-                          </div>
-                        </li>
-                      ))}
-                    </ol>
-                    {formation.note && <p className="vagonweb-validity">{formation.note}</p>}
-                    <div className="vagonweb-attribution">
-                      {typeof formation.added_by === 'string' && formation.added_by.trim() ? (
-                        <span>{text.compositionAttribution(formation.added_by)}</span>
-                      ) : (
-                        <span>{text.compositionLookupFailed}</span>
-                      )}
-                      {train.url && (
-                        <a href={train.url} target="_blank" rel="noreferrer">{text.compositionSource} ↗</a>
-                      )}
-                    </div>
-                  </div>
+                  <LiveFormationDetails
+                    key={`${formation.updated ?? ''}-${formation.section ?? ''}-${formationIndex}`}
+                    train={train}
+                    trainName={trainName}
+                    formation={formation}
+                    text={text}
+                  />
                 ))}
               </section>
             );
@@ -442,6 +495,323 @@ const featureIcons = {
   bikeSpace2: '/assets/vagonweb/icons/bike.svg',
   surveillance: '/assets/vagonweb/icons/surveillance.svg',
 };
+
+const vagonwebFeatureIcons = {
+  air_conditioning: featureIcons.airConditioning,
+  bicycles: featureIcons.bikeSpace8,
+  bicycles_limited: featureIcons.bikeSpace8,
+  wheelchair_lift: featureIcons.wheelchairLift,
+  wheelchair_space: featureIcons.wheelchairLift,
+};
+
+function getCompositionTrainName(train, liveLabel) {
+  const trainNumber = liveLabel?.match(/\b\d{1,6}\b/)?.[0];
+  const designation = train.designations?.find((item) => item.number === trainNumber)
+    ?? train.designations?.[0];
+  return [
+    designation?.category,
+    designation?.number,
+    designation?.name,
+  ].filter(Boolean).join(' ') || liveLabel || '';
+}
+
+function getLiveVehicleTitle(vehicle, presentation, text) {
+  const knownType = presentation.typeKey ? text.coachTypes[presentation.typeKey]?.[0] : null;
+  if (knownType) return knownType;
+  return [
+    presentation.kind === 'locomotive' ? vehicle.operator : null,
+    vehicle.type,
+    vehicle.code,
+    vehicle.series,
+  ].filter(Boolean).join(' ') || text.liveNamePlaceholder;
+}
+
+function handleVehicleImageError(event, presentation) {
+  const image = event.currentTarget;
+  if (image.dataset.fallback === 'generic') return;
+
+  const diagramUrl = new URL(presentation.image, document.baseURI).href;
+  if (image.src !== diagramUrl && image.dataset.fallback !== 'diagram') {
+    image.dataset.fallback = 'diagram';
+    image.src = presentation.image;
+    return;
+  }
+
+  image.dataset.fallback = 'generic';
+  image.src = presentation.fallbackImage;
+}
+
+const galleryPhotoRequests = new Map();
+
+function loadVagonWebGalleryPhoto(photosUrl) {
+  if (!galleryPhotoRequests.has(photosUrl)) {
+    const params = new URLSearchParams({ photosUrl });
+    const request = fetch(`/api/vagonweb/photo?${params}`)
+      .then(async (response) => {
+        const contentType = response.headers.get('content-type') ?? '';
+        if (!contentType.toLowerCase().includes('application/json')) {
+          const reason = response.status === 200
+            ? 'server returned HTML instead of JSON; restart npm run dev'
+            : `photo endpoint returned HTTP ${response.status}`;
+          throw new Error(reason);
+        }
+        if (response.status === 404) return null;
+        const payload = await response.json();
+        if (!response.ok) {
+          throw new Error(payload.error ?? `photo endpoint returned HTTP ${response.status}`);
+        }
+        return payload.photo ?? null;
+      })
+      .catch((error) => {
+        galleryPhotoRequests.delete(photosUrl);
+        throw error;
+      });
+    galleryPhotoRequests.set(photosUrl, request);
+  }
+  return galleryPhotoRequests.get(photosUrl);
+}
+
+function useVagonWebGalleryPhoto(photosUrl) {
+  const [result, setResult] = useState({ photo: null, status: 'idle' });
+  useEffect(() => {
+    let active = true;
+    if (!photosUrl) {
+      setResult({ photo: null, status: 'idle' });
+      return () => { active = false; };
+    }
+
+    setResult({ photo: null, status: 'loading' });
+    loadVagonWebGalleryPhoto(photosUrl)
+      .then((photo) => {
+        if (active) setResult({ photo, status: photo ? 'ready' : 'empty' });
+      })
+      .catch((error) => {
+        if (active) {
+          setResult({
+            photo: null,
+            status: 'error',
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      });
+    return () => { active = false; };
+  }, [photosUrl]);
+  return result;
+}
+
+function LiveFormationLineup({ trainName, formation, text }) {
+  const trackRef = useRef(null);
+  const groups = groupVehiclesByPosition(formation.vehicles);
+  if (groups.length === 0) return null;
+
+  function scroll(direction) {
+    const track = trackRef.current;
+    if (!track) return;
+    track.scrollBy({
+      left: direction * Math.max(220, track.clientWidth * 0.8),
+      behavior: 'smooth',
+    });
+  }
+
+  return (
+    <section className="coach-lineup" aria-label={text.lineup}>
+      <div className="lineup-controls">
+        <span>{[trainName, formation.section].filter(Boolean).join(' · ') || text.lineup}</span>
+        <div>
+          <button type="button" aria-label={text.scrollLineupLeft} onClick={() => scroll(-1)}>←</button>
+          <button type="button" aria-label={text.scrollLineupRight} onClick={() => scroll(1)}>→</button>
+        </div>
+      </div>
+      {formation.validity && <div className="vagonweb-validity">{formation.validity}</div>}
+      <div className="coach-lineup-track" ref={trackRef}>
+        {groups.map((group) => {
+          return (
+            <LiveLineupVehicle key={group.position} group={group} text={text} />
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+function LiveLineupVehicle({ group, text }) {
+  const vehicle = group.vehicles[0];
+  const presentation = getLiveVehiclePresentation(vehicle);
+  const title = getLiveVehicleTitle(vehicle, presentation, text);
+  const isLocomotive = presentation.kind === 'locomotive';
+  return (
+    <div className={isLocomotive ? 'lineup-locomotive' : 'lineup-coach'}>
+      <img
+        className="lineup-image"
+        src={presentation.image}
+        alt={title}
+        loading="lazy"
+        onError={(event) => handleVehicleImageError(event, presentation)}
+      />
+      <strong>{title}</strong>
+      <span>{vehicle.coach_number || `#${group.position}`}</span>
+      {isLocomotive && <small>{text.locomotive}</small>}
+      {presentation.diagramSourceUrl && (
+        <a
+          className="lineup-credit"
+          href={presentation.diagramSourceUrl}
+          target="_blank"
+          rel="noreferrer"
+        >
+          {text.vehicleDiagramCredit}
+        </a>
+      )}
+      {(group.vehicles.length > 1 || vehicle.alternative) && (
+        <small className="lineup-alternatives">
+          {group.vehicles.length > 1
+            ? text.compositionAlternatives(group.vehicles.length)
+            : text.compositionAlternative}
+        </small>
+      )}
+    </div>
+  );
+}
+
+function LiveVehicleCard({ vehicle, position, variantCount, text }) {
+  const presentation = getLiveVehiclePresentation(vehicle);
+  const photoResult = useVagonWebGalleryPhoto(
+    presentation.photo ? null : vehicle.photos_url,
+  );
+  const title = getLiveVehicleTitle(vehicle, presentation, text);
+  const classes = (vehicle.classes ?? []).map((name) => text.vehicleClasses[name] ?? name);
+  const featureNames = (vehicle.features ?? []).map((feature) => (
+    text.vagonwebFeatures[feature] ?? feature.replaceAll('_', ' ')
+  ));
+  const notes = Array.isArray(vehicle.notes) ? vehicle.notes.filter((note) => typeof note === 'string') : [];
+  const details = [
+    [text.coachNumber, vehicle.coach_number || text.vehiclePosition(position)],
+    [text.coachType, vehicle.type],
+    [text.vehicleOperator, vehicle.operator],
+    [text.vehicleSeries, vehicle.series],
+    [text.vehicleClassesLabel, classes.join(', ')],
+    [text.routeSection, vehicle.section],
+    [text.vehicleAvailability, vehicle.locked ? text.compositionLocked : null],
+  ].filter(([, value]) => value);
+
+  return (
+    <div className="coach-row live-vehicle-row">
+      <span className="coach-index">{String(position).padStart(2, '0')}</span>
+      <img
+        className={`coach-photo-thumb${photoResult.photo || presentation.photo ? '' : ' is-diagram'}`}
+        src={photoResult.photo?.url || presentation.photo || presentation.image}
+        alt={title}
+        loading="lazy"
+        onError={(event) => handleVehicleImageError(event, presentation)}
+      />
+      <div className="coach-copy">
+        <strong>{title}</strong>
+        <span>{[
+          presentation.kind === 'locomotive' ? text.locomotive : null,
+          classes.join(', '),
+          vehicle.section,
+        ].filter(Boolean).join(' · ') || text.vehiclePosition(position)}</span>
+        {(vehicle.alternative || variantCount > 1) && (
+          <small className="live-alternative-label">{text.compositionAlternative}</small>
+        )}
+        {vehicle.locked && <small className="live-locked-label">{text.compositionLocked}</small>}
+        {(photoResult.photo?.credit || presentation.photoCredit) && (
+          <span className="coach-photo-credit">{photoResult.photo?.credit || presentation.photoCredit}</span>
+        )}
+        {!photoResult.photo && !presentation.photo && presentation.diagramSourceUrl && (
+          <a className="coach-photo-credit" href={presentation.diagramSourceUrl} target="_blank" rel="noreferrer">
+            {text.vehicleDiagramCredit}
+          </a>
+        )}
+        {vehicle.photos_url && (
+          <a className="coach-photo-credit" href={vehicle.photos_url} target="_blank" rel="noreferrer">
+            {text.vehiclePhotos} ↗
+          </a>
+        )}
+        {photoResult.status === 'empty' && (
+          <small className="live-photo-status">{text.galleryPhotoUnavailable}</small>
+        )}
+        {photoResult.status === 'error' && (
+          <small className="live-photo-status">{text.galleryPhotoFailed(photoResult.error)}</small>
+        )}
+        {featureNames.length > 0 && (
+          <div className="coach-amenities">
+            {(vehicle.features ?? []).map((feature, index) => (
+              <span className="coach-amenity" key={feature}>
+                {vagonwebFeatureIcons[feature] && <img src={vagonwebFeatureIcons[feature]} alt="" loading="lazy" />}
+                <span>{featureNames[index]}</span>
+              </span>
+            ))}
+          </div>
+        )}
+        <details className="coach-details">
+          <summary>{text.fullDetails}</summary>
+          <dl>
+            {details.map(([label, value]) => (
+              <div key={label}><dt>{label}</dt><dd>{value}</dd></div>
+            ))}
+            {(vehicle.reviews ?? []).map((review, index) => (
+              <div key={`${review.part ?? 'overall'}-${index}`}>
+                <dt>{text.vagonwebRating}{review.part ? ` · ${review.part}` : ''}</dt>
+                <dd>{review.rating} / 10</dd>
+              </div>
+            ))}
+          </dl>
+          {notes.length > 0 && (
+            <div className="live-vehicle-notes">
+              <strong>{text.vehicleNotes}</strong>
+              {notes.map((note, index) => <span key={`${note}-${index}`}>{note}</span>)}
+            </div>
+          )}
+        </details>
+      </div>
+    </div>
+  );
+}
+
+function LiveFormationDetails({ train, trainName, formation, text }) {
+  const groups = groupVehiclesByPosition(formation.vehicles);
+  return (
+    <div className="vagonweb-formation">
+      <div className="vagonweb-formation-heading">
+        <strong>{formation.section || trainName || formation.validity || text.composition}</strong>
+        <small>{text.compositionFormation(groups.length)}</small>
+      </div>
+      {formation.validity && formation.section && (
+        <div className="vagonweb-validity">{formation.validity}</div>
+      )}
+      <div className="coach-summary">
+        {text.compositionFormation(groups.length)}
+        {formation.updated && <> <span>·</span> {text.formationUpdated} {formation.updated}</>}
+      </div>
+      {groups.length > 0 ? (
+        <div className="coach-list live-vehicle-list">
+          {groups.flatMap((group) => group.vehicles.map((vehicle) => (
+            <LiveVehicleCard
+              key={`${group.position}-${vehicle.type}-${vehicle.series ?? ''}-${vehicle.coach_number ?? ''}`}
+              vehicle={vehicle}
+              position={group.position}
+              variantCount={group.vehicles.length}
+              text={text}
+            />
+          )))}
+        </div>
+      ) : (
+        <p className="route-note">{text.noVehiclesListed}</p>
+      )}
+      {formation.note && <p className="vagonweb-validity">{formation.note}</p>}
+      <div className="vagonweb-attribution">
+        {typeof formation.added_by === 'string' && formation.added_by.trim()
+          ? <span>{text.compositionAttribution(formation.added_by)}</span>
+          : <span>{text.compositionLookupFailed}</span>}
+        {train.url && (
+          <a href={train.url} target="_blank" rel="noreferrer">
+            {text.compositionSource} ↗
+          </a>
+        )}
+      </div>
+    </div>
+  );
+}
 
 const locomotiveImages = {
   'ELOC 193': 'https://www.vagonweb.cz/popisy/img/D-/ELOC/193-mav-a.png?v=1792838466',

@@ -7,6 +7,7 @@ import { decodeVehiclePositions } from './gtfs.js';
 import { shouldRetainPreviousPositions } from './feedSnapshot.js';
 import { getTripStations } from './staticTimetable.js';
 import { getVagonWebComposition } from './vagonweb.js';
+import { getVagonWebGalleryPhoto } from './vagonwebPhotos.js';
 
 const app = express();
 const refreshIntervalMs = 15_000;
@@ -168,6 +169,31 @@ app.get('/api/vagonweb/composition', async (request, response) => {
     response.status(500).json({
       code: 'server_error',
       error: 'Unable to load this train composition.',
+    });
+  }
+});
+
+app.get('/api/vagonweb/photo', async (request, response) => {
+  response.set('Cache-Control', 'private, max-age=300');
+  try {
+    const photo = await getVagonWebGalleryPhoto(request.query.photosUrl);
+    if (!photo) {
+      response.status(404).json({
+        code: 'gallery_photo_not_found',
+        error: 'No credited photo was found in this VagonWeb gallery.',
+      });
+      return;
+    }
+    response.json({ photo });
+  } catch (error) {
+    if (Number.isInteger(error.statusCode)) {
+      response.status(error.statusCode).json({ code: error.code, error: error.message });
+      return;
+    }
+    console.error('VagonWeb photo lookup failed:', error);
+    response.status(500).json({
+      code: 'server_error',
+      error: 'Unable to load a VagonWeb gallery photo.',
     });
   }
 });
