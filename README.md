@@ -6,6 +6,10 @@ The map displays only vehicles with a valid position in the MÁV GTFS-Realtime
 `VehiclePositions.pb` feed. Select a map marker to see its reported train,
 route/trip identifiers, and report time. Positions refresh every 15 seconds.
 The map uses the MÁV rail endpoint only; it does not fetch the separate VOLÁN feed.
+The map uses OpenFreeMap's Bright vector style, with labels limited to cities and
+towns and rail lines shown from regional zoom levels. Map data attribution is
+displayed on the map. Wheel zoom is deliberately slower, and train markers
+animate between feed positions.
 For a selected train, station names are resolved from the official MÁV GTFS
 static timetable using the live trip ID, with a train-number fallback when the
 realtime trip ID has no static match. The server checks the ZIP's
@@ -16,6 +20,9 @@ when available; otherwise progress is estimated from the reported position and
 scheduled stop coordinates. If a live-feed refresh briefly contains no positioned
 vehicles, the server keeps the latest positions marked stale for up to one minute
 instead of clearing the map immediately.
+After each upstream refresh, the server console logs the number of positions
+updated from the feed, positions not updated and retained as stale, and total
+positions currently shown. A failed refresh logs zero updated positions.
 
 ## VagonWeb planned compositions
 

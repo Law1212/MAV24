@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { decodeVehiclePositions } from './gtfs.js';
-import { shouldRetainPreviousPositions } from './feedSnapshot.js';
+import { mergeRecentPositions } from './feedSnapshot.js';
 import { getTripStations } from './staticTimetable.js';
 import { getVagonWebComposition } from './vagonweb.js';
 import { getVagonWebGalleryPhoto } from './vagonwebPhotos.js';
@@ -26,6 +26,12 @@ class FeedError extends Error {
     this.statusCode = statusCode;
     this.code = code;
   }
+}
+
+function logPositionRefresh(updatedCount, staleCount, totalCount) {
+  console.info(
+    `MÁV positions: ${updatedCount} updated, ${staleCount} not updated (stale), ${totalCount} shown.`,
+  );
 }
 
 async function refreshFeed() {
@@ -65,19 +71,27 @@ async function getFeedSnapshot() {
   lastAttemptAt = Date.now();
   refreshInFlight = refreshFeed()
     .then((snapshot) => {
-      if (shouldRetainPreviousPositions(cachedSnapshot, snapshot)) {
-        lastRefreshStale = true;
-        console.warn('MÁV feed returned no positioned vehicles; retaining the recent snapshot temporarily.');
-        return { ...cachedSnapshot, stale: true };
-      }
-      cachedSnapshot = snapshot;
-      lastRefreshStale = false;
-      return snapshot;
+      const mergedSnapshot = mergeRecentPositions(cachedSnapshot, snapshot);
+      cachedSnapshot = mergedSnapshot;
+      lastRefreshStale = mergedSnapshot.stale;
+      const staleCount = mergedSnapshot.vehicles.filter((vehicle) => vehicle.positionStale).length;
+      logPositionRefresh(snapshot.vehicles.length, staleCount, mergedSnapshot.vehicles.length);
+      return mergedSnapshot;
     })
     .catch((error) => {
       lastRefreshStale = true;
       console.error('MÁV GTFS-RT refresh failed:', error.message);
-      if (cachedSnapshot) return { ...cachedSnapshot, stale: true };
+      if (cachedSnapshot) {
+        cachedSnapshot = mergeRecentPositions(cachedSnapshot, {
+          ...cachedSnapshot,
+          vehicles: [],
+          stale: true,
+        });
+        const staleCount = cachedSnapshot.vehicles.filter((vehicle) => vehicle.positionStale).length;
+        logPositionRefresh(0, staleCount, cachedSnapshot.vehicles.length);
+        return { ...cachedSnapshot, stale: true };
+      }
+      logPositionRefresh(0, 0, 0);
       if (error instanceof FeedError) throw error;
       throw new FeedError('The MÁV live feed is currently unavailable.', 502, 'feed_unavailable');
     })

@@ -2,6 +2,13 @@ export function normalizeTrainNumber(value) {
   return value.trim().replace(/\s+/g, '').toLocaleUpperCase('en');
 }
 
+export function includeSelectedVehicle(vehicles, selectedVehicle) {
+  if (!selectedVehicle || vehicles.some((vehicle) => vehicle.id === selectedVehicle.id)) {
+    return vehicles;
+  }
+  return [...vehicles, selectedVehicle];
+}
+
 export function findComposition(trainNumber, date, allCompositions) {
   const normalizedNumber = normalizeTrainNumber(trainNumber);
   const weekday = new Date(`${date}T12:00:00`).getDay();

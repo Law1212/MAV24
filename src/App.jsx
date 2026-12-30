@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { CircleMarker, MapContainer, TileLayer, ZoomControl, useMap } from 'react-leaflet';
+import { MapContainer, ZoomControl, useMap } from 'react-leaflet';
 import { coachTypes, compositions, trains } from './data.js';
 import { getLiveVehiclePresentation, groupVehiclesByPosition } from './compositionUtils.js';
+import { AnimatedTrainMarker, VectorMapLayer } from './MapLayers.jsx';
 import {
   findComposition,
   getCurrentTrainSection,
   getPresentCoaches,
   getStopProgress,
+  includeSelectedVehicle,
   isVehiclePresentOnSection,
 } from './trainUtils.js';
 
@@ -27,6 +29,7 @@ const copy = {
     noLiveVehicles: (time) => `No train positions reported · last feed update ${time ?? 'unavailable'}.`,
     liveDetails: 'LIVE TRAIN',
     liveStatus: 'POSITION REPORTED',
+    livePositionStale: 'POSITION TEMPORARILY UNAVAILABLE',
     livePosition: 'LIVE POSITION',
     liveNamePlaceholder: 'Train details unavailable',
     livePlaceholder: 'Not available yet',
@@ -88,12 +91,12 @@ const copy = {
     stopNext: 'NEXT',
     stopUpcoming: 'UPCOMING',
     livePositionNote: (time) => `Reported ${time ?? 'time unavailable'} · coordinates from the live feed`,
+    livePositionStaleNote: (time) => `Last reported ${time ?? 'time unavailable'} · keeping the selected train open`,
     vehicleRoute: 'Route',
     vehicleTrip: 'Trip',
     positionReported: 'Position reported',
     positionTimeUnavailable: 'Report time unavailable',
     mapAria: 'Train map',
-    mapAttribution: 'OpenStreetMap contributors',
     zoomIn: 'Zoom in',
     zoomOut: 'Zoom out',
     details: 'SCHEDULED SERVICE',
@@ -144,7 +147,6 @@ const copy = {
     disclaimer: 'Planned composition. The actual train may differ.',
     noComposition: 'No composition available',
     noCompositionDescription: 'There’s no planned carriage data for this train and date.',
-    mapCredits: 'Map data © OpenStreetMap contributors.',
     coachTypes: {
       beelm: ['SŽ Beelm', '2nd class'],
       bmz: ['START Bmz 2191.3', '2nd class'],
@@ -179,6 +181,7 @@ const copy = {
     noLiveVehicles: (time) => `Nincs jelentett vonatpozíció · utolsó adatfrissítés: ${time ?? 'nem érhető el'}.`,
     liveDetails: 'ÉLŐ VONAT',
     liveStatus: 'JELENTETT POZÍCIÓ',
+    livePositionStale: 'A POZÍCIÓ ÁTMENETILEG NEM ÉRHETŐ EL',
     livePosition: 'ÉLŐ POZÍCIÓ',
     liveNamePlaceholder: 'A vonat adatai nem érhetők el',
     livePlaceholder: 'Egyelőre nem érhető el',
@@ -240,12 +243,12 @@ const copy = {
     stopNext: 'KÖVETKEZŐ',
     stopUpcoming: 'KÉSŐBBI',
     livePositionNote: (time) => `Jelentve: ${time ?? 'az idő nem érhető el'} · élő koordináták`,
+    livePositionStaleNote: (time) => `Utolsó jelentés: ${time ?? 'az idő nem érhető el'} · a kijelölt vonat adatai megmaradnak`,
     vehicleRoute: 'Viszonylat',
     vehicleTrip: 'Járat',
     positionReported: 'Pozíció ideje',
     positionTimeUnavailable: 'A jelentés ideje nem érhető el',
     mapAria: 'Vonattérkép',
-    mapAttribution: 'OpenStreetMap közreműködők',
     zoomIn: 'Nagyítás',
     zoomOut: 'Kicsinyítés',
     details: 'MENETRENDI JÁRAT',
@@ -296,7 +299,6 @@ const copy = {
     disclaimer: 'Tervezett kocsisorrend. A tényleges összeállítás eltérhet.',
     noComposition: 'Nincs elérhető kocsisorrend',
     noCompositionDescription: 'Ehhez a vonathoz és dátumhoz nincs tervezett kocsiadat.',
-    mapCredits: 'Térképadatok: © OpenStreetMap közreműködők.',
     coachTypes: {
       beelm: ['SŽ Beelm', '2. osztály'],
       bmz: ['START Bmz 2191.3', '2. osztály'],
@@ -341,7 +343,9 @@ function LiveTrainPanel({
       <div className="detail-topline">
         <span className="detail-kicker">{text.liveDetails}</span>
         <div className="detail-actions">
-          <span className="running-status"><i />{text.liveStatus}</span>
+          <span className={`running-status${vehicle.positionStale ? ' delayed' : ''}`}>
+            <i />{vehicle.positionStale ? text.livePositionStale : text.liveStatus}
+          </span>
           <button
             className="close-details"
             type="button"
@@ -362,7 +366,11 @@ function LiveTrainPanel({
       <div className="current-position">
         <span>{text.livePosition}</span>
         <strong>{vehicle.latitude.toFixed(5)}, {vehicle.longitude.toFixed(5)}</strong>
-        <small>{text.livePositionNote(reportedAt)}</small>
+        <small>
+          {vehicle.positionStale
+            ? text.livePositionStaleNote(reportedAt)
+            : text.livePositionNote(reportedAt)}
+        </small>
       </div>
 
       {compositionStatus === 'ready' && compositionData?.trains?.length > 0 && (
@@ -844,7 +852,7 @@ function getVagonWebDate(value) {
 function App() {
   const [language, setLanguage] = useState('en');
   const [selectedTrainNumber, setSelectedTrainNumber] = useState(null);
-  const [selectedLiveVehicleId, setSelectedLiveVehicleId] = useState(null);
+  const [selectedLiveVehicle, setSelectedLiveVehicle] = useState(null);
   const [selectedDate, setSelectedDate] = useState('2027-01-15');
   const [query, setQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
@@ -861,11 +869,11 @@ function App() {
   const hasFeedSnapshotRef = useRef(false);
   const text = copy[language];
   const selectedTrain = trains.find((train) => train.trainNumber === selectedTrainNumber);
-  const selectedLiveVehicle = liveVehicles.find((vehicle) => vehicle.id === selectedLiveVehicleId);
   const selectedLiveServiceDate = selectedLiveVehicle
     ? getVagonWebDate(selectedLiveVehicle.reportedAt)
     : null;
   const hasSelection = Boolean(selectedTrain || selectedLiveVehicle);
+  const mapVehicles = includeSelectedVehicle(liveVehicles, selectedLiveVehicle);
   const matchingTrains = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase();
     if (!needle) return trains;
@@ -912,12 +920,12 @@ function App() {
 
   function selectTrain(trainNumber) {
     setSelectedTrainNumber(trainNumber);
-    setSelectedLiveVehicleId(null);
+    setSelectedLiveVehicle(null);
   }
 
-  function selectLiveVehicle(vehicleId) {
+  function selectLiveVehicle(vehicle) {
     setSelectedTrainNumber(null);
-    setSelectedLiveVehicleId(vehicleId);
+    setSelectedLiveVehicle(vehicle);
   }
 
   function scrollLineup(direction) {
@@ -938,7 +946,7 @@ function App() {
   useEffect(() => {
     const detailCard = detailCardRef.current;
     detailCard?.parentElement?.scrollTo({ top: 0 });
-  }, [selectedTrainNumber, selectedLiveVehicleId]);
+  }, [selectedTrainNumber, selectedLiveVehicle?.id]);
 
   useEffect(() => {
     lineupTrackRef.current?.scrollTo({ left: 0 });
@@ -1087,11 +1095,23 @@ function App() {
         }
         if (disposed) return;
         setLiveVehicles(payload.vehicles);
+        setSelectedLiveVehicle((selected) => {
+          if (!selected) return null;
+          return payload.vehicles.find((vehicle) => vehicle.id === selected.id)
+            ?? { ...selected, positionStale: true };
+        });
         setFeedUpdatedAt(payload.feedTimestamp || payload.fetchedAt || null);
         setFeedStatus(payload.stale ? 'stale' : 'live');
         hasFeedSnapshotRef.current = true;
       } catch (error) {
         if (disposed || error.name === 'AbortError') return;
+        setLiveVehicles((vehicles) => vehicles.map((vehicle) => ({
+          ...vehicle,
+          positionStale: true,
+        })));
+        setSelectedLiveVehicle((selected) => (
+          selected ? { ...selected, positionStale: true } : null
+        ));
         setFeedStatus(hasFeedSnapshotRef.current
           ? 'stale'
           : error.code === 'not_configured' ? 'notConfigured' : 'unavailable');
@@ -1129,9 +1149,14 @@ function App() {
             <button type="button" aria-pressed={language === 'en'} onClick={() => setLanguage('en')}>EN</button>
             <button type="button" aria-pressed={language === 'hu'} onClick={() => setLanguage('hu')}>HU</button>
           </div>
-          <button className="about-button" type="button" onClick={() => document.getElementById('credits')?.scrollIntoView({ behavior: 'smooth' })}>
+          <a
+            className="about-button"
+            href="https://github.com/Law1212/MAV24"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
             {text.about} <span aria-hidden="true">↗</span>
-          </button>
+          </a>
         </div>
       </header>
 
@@ -1147,7 +1172,7 @@ function App() {
               compositionStatus={compositionStatus}
               text={text}
               detailCardRef={detailCardRef}
-              onClose={() => setSelectedLiveVehicleId(null)}
+              onClose={() => setSelectedLiveVehicle(null)}
             />
           ) : selectedTrain && (
           <article className="detail-card" ref={detailCardRef}>
@@ -1317,25 +1342,27 @@ function App() {
         )}
 
         <section className="map-stage" aria-label={text.mapAria}>
-          <MapContainer center={[47.16, 19.45]} zoom={7} minZoom={6} maxZoom={12} scrollWheelZoom zoomControl={false}>
+          <MapContainer
+            center={[47.16, 19.45]}
+            zoom={8}
+            minZoom={6}
+            maxZoom={12}
+            scrollWheelZoom
+            wheelPxPerZoomLevel={180}
+            wheelDebounceTime={80}
+            zoomDelta={0.25}
+            zoomSnap={0.25}
+            zoomControl={false}
+          >
             <MapResizeHandler />
-            <TileLayer
-              attribution={`&copy; <a href="https://www.openstreetmap.org/copyright">${text.mapAttribution}</a>`}
-              url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-            />
+            <VectorMapLayer />
             <ZoomControl position="topleft" zoomInTitle={text.zoomIn} zoomOutTitle={text.zoomOut} />
-            {liveVehicles.map((vehicle) => (
-              <CircleMarker
+            {mapVehicles.map((vehicle) => (
+              <AnimatedTrainMarker
                 key={vehicle.id}
-                center={[vehicle.latitude, vehicle.longitude]}
-                radius={7}
-                eventHandlers={{ click: () => selectLiveVehicle(vehicle.id) }}
-                pathOptions={{
-                  color: vehicle.id === selectedLiveVehicleId ? '#3158a7' : '#24282a',
-                  weight: vehicle.id === selectedLiveVehicleId ? 3 : 2,
-                  fillColor: vehicle.id === selectedLiveVehicleId ? '#5bc96d' : '#ffcc32',
-                  fillOpacity: 1,
-                }}
+                vehicle={vehicle}
+                selected={vehicle.id === selectedLiveVehicle?.id}
+                onSelect={() => selectLiveVehicle(vehicle)}
               />
             ))}
           </MapContainer>
@@ -1389,9 +1416,6 @@ function App() {
         </section>
       </section>
 
-      <footer id="credits" className="credits">
-        <span>{text.mapCredits}</span>
-      </footer>
     </main>
   );
 }

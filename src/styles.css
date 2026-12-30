@@ -35,7 +35,7 @@ button { color: inherit; }
 .live-dot, .train-card-status i, .running-status i { width: 7px; height: 7px; border-radius: 50%; display: inline-block; background: #89b770; }
 .context-divider { width: 1px; height: 15px; background: #3a4042; margin: 0 5px; }
 .demo-label { color: #f1c442; font: 500 9px 'DM Mono', monospace; letter-spacing: 1px; background: #3b3421; padding: 5px 7px; border-radius: 3px; }
-.about-button { border: 1px solid #454a4c; background: #25292b; font-size: 11px; font-weight: 600; cursor: pointer; border-radius: 4px; padding: 8px 11px; color: #d3d6d6; }
+.about-button { border: 1px solid #454a4c; background: #25292b; font-size: 11px; font-weight: 600; cursor: pointer; border-radius: 4px; padding: 8px 11px; color: #d3d6d6; text-decoration: none; }
 .about-button:hover { background: #303638; }
 .about-button span { margin-left: 6px; color: #ffca31; }
 
@@ -84,7 +84,6 @@ button { color: inherit; }
 
 .map-stage { min-width: 0; position: relative; overflow: hidden; background: #252a2b; }
 .leaflet-container { width: 100%; height: 100%; background: #252a2b; font-family: 'DM Sans', sans-serif; }
-.leaflet-tile-pane { filter: brightness(.58) saturate(.72) invert(1) hue-rotate(180deg); }
 .leaflet-control-attribution { font-size: 9px !important; color: #c1c6c6 !important; background: rgba(25,28,30,.82) !important; }
 .leaflet-control-attribution a { color: #f0ca4d !important; }
 .leaflet-bar a, .leaflet-bar a:hover { background-color: #202426 !important; color: #e7e9e9 !important; border-color: #414749 !important; }
@@ -156,9 +155,6 @@ button { color: inherit; }
 .vagonweb-vehicles li div span { color: #a4adae; font-size: 8px; line-height: 1.4; }
 .vagonweb-attribution { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 5px; border-top: 1px solid #343a3d; padding-top: 7px; color: #a4adae; font-size: 8px; }
 .vagonweb-attribution a { color: #a9c5ff; }
-.credits { padding: 8px 17px; display: flex; justify-content: space-between; gap: 20px; background: #17191b; color: #9da5a6; font-size: 8px; line-height: 1.5; border-top: 1px solid #343a3d; }
-.credits span:first-child { max-width: 850px; }
-.credits span:last-child { white-space: nowrap; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
 
 @media (max-width: 1050px) {
@@ -183,8 +179,6 @@ button { color: inherit; }
   .map-label { top: 11px; left: 11px; }
   .detail-card { top: auto; left: 11px; right: 11px; bottom: 11px; width: auto; max-height: 52%; padding: 15px; }
   .map-zoom-note { left: 11px; bottom: auto; top: 48px; }
-  .credits { flex-direction: column; gap: 5px; padding: 10px 13px; }
-  .credits span:last-child { white-space: normal; }
 }
 
 /* Keep the tracker-inspired treatment confined to the train list sidebar. */
@@ -211,11 +205,10 @@ body, .app-shell { background: #f5f6f2; }
 .about-button { border: 0; background: transparent; color: #233437; font-size: 12px; padding: 8px; }
 .about-button:hover { background: #f5f6f2; }
 .about-button span { color: #468272; }
-.map-stage, .leaflet-container { background: #e8ede7; }
-.leaflet-tile-pane { filter: none; }
-.leaflet-control-attribution { color: #6a7975 !important; background: rgba(255,255,255,.82) !important; }
-.leaflet-control-attribution a { color: #557a70 !important; }
-.leaflet-bar a, .leaflet-bar a:hover { background-color: #fff !important; color: #333 !important; border-color: #ccc !important; }
+.map-stage, .leaflet-container { background: #11181d; }
+.leaflet-control-attribution { color: #aeb9bd !important; background: rgba(17,24,29,.82) !important; }
+.leaflet-control-attribution a { color: #cbd3d9 !important; }
+.leaflet-bar a, .leaflet-bar a:hover { background-color: #202a30 !important; color: #e1e7e9 !important; border-color: #39464d !important; }
 .train-marker { background: #fff; border: 1px solid #dfe8e1; box-shadow: 0 3px 12px #354a3c30; color: #497c6c; }
 .train-marker.is-selected { background: #477d6d; color: #fff; border-color: #fff; box-shadow: 0 0 0 5px #477d6d2c, 0 3px 12px #354a3c35; }
 .train-marker.is-late:not(.is-selected) { color: #c58a53; }
@@ -256,7 +249,6 @@ body, .app-shell { background: #f5f6f2; }
 .no-composition-icon { color: #69927f; }
 .no-composition strong { color: #233437; }
 .no-composition > span:last-child, .no-coaches { color: #929d98; }
-.credits { background: #fff; color: #9aa39f; border-top-color: #e8ebe6; }
 @media (max-width: 760px) {
   .topbar { height: 54px; padding: 0 17px; }
 }
@@ -567,7 +559,6 @@ body, .app-shell { background: #f5f6f2; }
 .stop-progress.is-current { color: #a9c5ff; }
 .stop-progress.is-next { color: #ffd447; }
 .stop-progress.is-upcoming { color: #84929d; }
-.credits { justify-content: flex-end; }
 @media (max-width: 760px) {
   .map-search { top: 11px; right: 11px; width: min(260px, calc(100% - 22px)); }
 }
