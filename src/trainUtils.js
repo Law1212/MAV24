@@ -100,6 +100,31 @@ export function isVehiclePresentOnSection(routeSection, sectionIndex, stations) 
   return sectionIndex >= startIndex && sectionIndex < endIndex;
 }
 
+function projectPositionToSegment(start, end, latitude, longitude) {
+  if (
+    !Number.isFinite(latitude)
+    || !Number.isFinite(longitude)
+    || !Number.isFinite(start.latitude)
+    || !Number.isFinite(start.longitude)
+    || !Number.isFinite(end.latitude)
+    || !Number.isFinite(end.longitude)
+  ) return null;
+
+  const scale = Math.cos(((start.latitude + end.latitude + latitude) / 3) * Math.PI / 180);
+  const startX = start.longitude * scale;
+  const startY = start.latitude;
+  const segmentX = (end.longitude - start.longitude) * scale;
+  const segmentY = end.latitude - start.latitude;
+  const trainX = longitude * scale - startX;
+  const trainY = latitude - startY;
+  const segmentLengthSquared = segmentX ** 2 + segmentY ** 2;
+  if (segmentLengthSquared === 0) return null;
+
+  const progress = Math.max(0, Math.min(1, (trainX * segmentX + trainY * segmentY) / segmentLengthSquared));
+  const distance = (trainX - segmentX * progress) ** 2 + (trainY - segmentY * progress) ** 2;
+  return { progress, distance };
+}
+
 export function getStopProgress(stops, currentStopSequence, currentStatus, latitude, longitude) {
   if (!Array.isArray(stops) || stops.length === 0) return null;
 
@@ -108,8 +133,15 @@ export function getStopProgress(stops, currentStopSequence, currentStatus, latit
     : -1;
   if (reportedStopIndex >= 0) {
     const isStopped = currentStatus === 1;
+    const segmentIndex = !isStopped && reportedStopIndex > 0 ? reportedStopIndex - 1 : null;
+    const segmentProjection = segmentIndex == null
+      ? null
+      : projectPositionToSegment(stops[segmentIndex], stops[reportedStopIndex], latitude, longitude);
+    const segmentProgress = segmentIndex == null ? null : segmentProjection?.progress ?? 0.5;
     return {
-      estimated: false,
+      estimated: segmentIndex != null && segmentProjection == null,
+      segmentIndex,
+      segmentProgress,
       statuses: stops.map((_, index) => {
         if (index < reportedStopIndex) return 'passed';
         if (index === reportedStopIndex) return isStopped ? 'current' : 'next';
@@ -123,43 +155,56 @@ export function getStopProgress(stops, currentStopSequence, currentStatus, latit
 
   let closestSegmentIndex = -1;
   let closestDistance = Number.POSITIVE_INFINITY;
+  let closestProgress = null;
   for (let index = 0; index < stops.length - 1; index += 1) {
     const start = stops[index];
     const end = stops[index + 1];
-    if (
-      !Number.isFinite(start.latitude)
-      || !Number.isFinite(start.longitude)
-      || !Number.isFinite(end.latitude)
-      || !Number.isFinite(end.longitude)
-    ) continue;
-
-    const scale = Math.cos(((start.latitude + end.latitude + latitude) / 3) * Math.PI / 180);
-    const startX = start.longitude * scale;
-    const startY = start.latitude;
-    const segmentX = (end.longitude - start.longitude) * scale;
-    const segmentY = end.latitude - start.latitude;
-    const trainX = longitude * scale - startX;
-    const trainY = latitude - startY;
-    const segmentLengthSquared = segmentX ** 2 + segmentY ** 2;
-    if (segmentLengthSquared === 0) continue;
-
-    const progress = Math.max(0, Math.min(1, (trainX * segmentX + trainY * segmentY) / segmentLengthSquared));
-    const distance = (trainX - segmentX * progress) ** 2 + (trainY - segmentY * progress) ** 2;
-    if (distance < closestDistance) {
-      closestDistance = distance;
+    const projection = projectPositionToSegment(start, end, latitude, longitude);
+    if (projection && projection.distance < closestDistance) {
+      closestDistance = projection.distance;
       closestSegmentIndex = index;
+      closestProgress = projection.progress;
     }
   }
 
-  if (closestSegmentIndex < 0) return null;
+  if (closestSegmentIndex < 0 || closestProgress == null) return null;
   return {
     estimated: true,
+    segmentIndex: closestSegmentIndex,
+    segmentProgress: closestProgress,
     statuses: stops.map((_, index) => {
       if (index <= closestSegmentIndex) return 'passed';
       if (index === closestSegmentIndex + 1) return 'next';
       return 'upcoming';
     }),
   };
+}
+
+export function formatScheduledStopTime(value) {
+  if (typeof value !== 'string') return null;
+  const match = /^(\d{1,3}):([0-5]\d)(?::[0-5]\d)?$/.exec(value);
+  if (!match) return null;
+
+  const hours = Number(match[1]);
+  const dayOffset = Math.floor(hours / 24);
+  const clockTime = `${String(hours % 24).padStart(2, '0')}:${match[2]}`;
+  return dayOffset > 0 ? `${clockTime} (+${dayOffset}d)` : clockTime;
+}
+
+export function compareScheduledAndActualTime(scheduledTime, actualTime) {
+  const parseMinutes = (value) => {
+    if (typeof value !== 'string') return null;
+    const match = /^(\d{1,3}):([0-5]\d)(?::[0-5]\d)?$/.exec(value);
+    if (!match) return null;
+    return Number(match[1]) * 60 + Number(match[2]);
+  };
+  const scheduledMinutes = parseMinutes(scheduledTime);
+  const actualMinutes = parseMinutes(actualTime);
+  if (scheduledMinutes == null || actualMinutes == null) return null;
+
+  const alignedActualMinutes = actualMinutes
+    + (Math.round((scheduledMinutes - actualMinutes) / (24 * 60)) * 24 * 60);
+  return alignedActualMinutes - scheduledMinutes;
 }
 
 export function getLocalDate() {

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import * as L from 'leaflet';
 import { maplibreGL } from '@maplibre/maplibre-gl-leaflet';
 import { setWorkerUrl } from 'maplibre-gl';
@@ -49,6 +49,69 @@ export function VectorMapLayer() {
       if (layer && map.hasLayer(layer)) map.removeLayer(layer);
     };
   }, [map]);
+
+  return null;
+}
+
+export function SelectedRouteOverlay({ stops, currentStopSequence, focusKey }) {
+  const map = useMap();
+  const lastFocusedRouteRef = useRef(null);
+  const coordinates = useMemo(() => stops
+    .filter((stop) => Number.isFinite(stop.latitude) && Number.isFinite(stop.longitude))
+    .map((stop) => ({
+      coordinate: [stop.latitude, stop.longitude],
+      isCurrent: stop.sequence === currentStopSequence,
+    })), [currentStopSequence, stops]);
+  const routeSignature = coordinates
+    .map(({ coordinate }) => coordinate.join(','))
+    .join('|');
+
+  useEffect(() => {
+    if (!focusKey) {
+      lastFocusedRouteRef.current = null;
+      return;
+    }
+
+    if (coordinates.length === 0) return;
+    const focusId = `${focusKey}:${routeSignature}`;
+    if (lastFocusedRouteRef.current === focusId) return;
+
+    if (coordinates.length > 1) {
+      map.fitBounds(L.latLngBounds(coordinates.map(({ coordinate }) => coordinate)), {
+        padding: [32, 32],
+        maxZoom: 9,
+      });
+    } else {
+      map.setView(coordinates[0].coordinate, Math.max(map.getZoom(), 8));
+    }
+    lastFocusedRouteRef.current = focusId;
+  }, [coordinates, focusKey, map, routeSignature]);
+
+  useEffect(() => {
+    if (coordinates.length < 2) return undefined;
+
+    const routeLayer = L.layerGroup();
+    L.polyline(coordinates.map(({ coordinate }) => coordinate), {
+      color: '#315f9d',
+      weight: 4,
+      opacity: 0.9,
+      lineCap: 'round',
+      lineJoin: 'round',
+      interactive: false,
+    }).addTo(routeLayer);
+    for (const { coordinate, isCurrent } of coordinates) {
+      L.circleMarker(coordinate, {
+        radius: isCurrent ? 8 : 5,
+        color: '#3158a7',
+        weight: isCurrent ? 3 : 2,
+        fillColor: isCurrent ? '#5bc96d' : '#f2f5f7',
+        fillOpacity: 1,
+        interactive: false,
+      }).addTo(routeLayer);
+    }
+    routeLayer.addTo(map);
+    return () => routeLayer.remove();
+  }, [coordinates, map]);
 
   return null;
 }

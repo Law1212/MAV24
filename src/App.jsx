@@ -2,9 +2,11 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { MapContainer, ZoomControl, useMap } from 'react-leaflet';
 import { coachTypes, compositions, trains } from './data.js';
 import { getLiveVehiclePresentation, groupVehiclesByPosition } from './compositionUtils.js';
-import { AnimatedTrainMarker, VectorMapLayer } from './MapLayers.jsx';
+import { AnimatedTrainMarker, SelectedRouteOverlay, VectorMapLayer } from './MapLayers.jsx';
 import {
+  compareScheduledAndActualTime,
   findComposition,
+  formatScheduledStopTime,
   getCurrentTrainSection,
   getPresentCoaches,
   getStopProgress,
@@ -84,12 +86,26 @@ const copy = {
     stationUnavailable: 'Station list is not available for this trip.',
     stationSource: 'Scheduled stops from the MÁV GTFS timetable.',
     stationSourceStale: 'Showing stops from the last cached MÁV GTFS timetable.',
-    stationRouteNote: 'Scheduled route only · actual routing may differ.',
+    stationRouteNote: 'MÁV actuals when available · GTFS schedule otherwise.',
+    mobileDataAvailable: 'MÁV live stop data matched this train.',
+    mobileDataNoMatch: 'Live stop data did not match; showing the timetable.',
+    mobileDataUnavailable: 'Live stop data unavailable; showing the timetable.',
+    stopArrival: 'Arrivals',
+    stopDeparture: 'Departures',
+    scheduledPlatform: 'Scheduled platform',
+    livePlatform: 'Live platform',
+    backToMap: 'Back',
+    serviceDate: 'Line start date',
+    actualTime: 'Actual',
+    stopOnTime: 'On time',
+    stopMinutesEarly: (minutes) => `${minutes} min early`,
+    stopMinutesLate: (minutes) => `${minutes} min late`,
     progressEstimated: 'Progress estimated from the live position.',
     stopPassed: 'PASSED',
     stopCurrent: 'CURRENT',
     stopNext: 'NEXT',
     stopUpcoming: 'UPCOMING',
+    trainBetweenStops: (from, to) => `Train between ${from} and ${to}`,
     livePositionNote: (time) => `Reported ${time ?? 'time unavailable'} · coordinates from the live feed`,
     livePositionStaleNote: (time) => `Last reported ${time ?? 'time unavailable'} · keeping the selected train open`,
     vehicleRoute: 'Route',
@@ -116,7 +132,7 @@ const copy = {
     routeStations: 'STATIONS ALONG THE ROUTE',
     routeNote: 'Listed route points are indicative; check the official timetable before travel.',
     vagonwebSource: 'VagonWeb 2027 reference',
-    stops: (count) => `${count} listed points`,
+    stops: (count) => `${count} stops`,
     representativePhoto: 'REPRESENTATIVE PHOTO',
     composition: 'PLANNED COMPOSITION',
     coachOrder: 'Listed in running order',
@@ -236,12 +252,26 @@ const copy = {
     stationUnavailable: 'Ehhez a járathoz nem érhető el állomáslista.',
     stationSource: 'Tervezett megállók a MÁV GTFS-menetrendből.',
     stationSourceStale: 'A MÁV GTFS-menetrend utolsó gyorsítótárazott adatai láthatók.',
-    stationRouteNote: 'Csak menetrendi útvonal · a tényleges útvonal eltérhet.',
+    stationRouteNote: 'Tényadatok, ha elérhetők · egyébként GTFS-menetrend.',
+    mobileDataAvailable: 'A MÁV élő megállóadatai ehhez a vonathoz tartoznak.',
+    mobileDataNoMatch: 'Az élő adatok nem egyeztek; a menetrend látható.',
+    mobileDataUnavailable: 'Az élő adatok nem érhetők el; a menetrend látható.',
+    stopArrival: 'Érkezés',
+    stopDeparture: 'Indulás',
+    scheduledPlatform: 'Menetrend szerinti vágány',
+    livePlatform: 'Élő vágányadat',
+    backToMap: 'Vissza',
+    serviceDate: 'Menet kezdőnapja',
+    actualTime: 'Tény',
+    stopOnTime: 'Menetrend szerint',
+    stopMinutesEarly: (minutes) => `${minutes} perc korábban`,
+    stopMinutesLate: (minutes) => `${minutes} perc késés`,
     progressEstimated: 'A haladás az élő pozíció alapján becsült.',
     stopPassed: 'ELHAGYTA',
     stopCurrent: 'ITT ÁLL',
     stopNext: 'KÖVETKEZŐ',
     stopUpcoming: 'KÉSŐBBI',
+    trainBetweenStops: (from, to) => `A vonat ${from} és ${to} között közlekedik`,
     livePositionNote: (time) => `Jelentve: ${time ?? 'az idő nem érhető el'} · élő koordináták`,
     livePositionStaleNote: (time) => `Utolsó jelentés: ${time ?? 'az idő nem érhető el'} · a kijelölt vonat adatai megmaradnak`,
     vehicleRoute: 'Viszonylat',
@@ -268,7 +298,7 @@ const copy = {
     routeStations: 'ÚTVONAL ÁLLOMÁSAI',
     routeNote: 'A felsorolt útvonal tájékoztató jellegű; utazás előtt ellenőrizd a hivatalos menetrendet.',
     vagonwebSource: 'VagonWeb 2027 adatlap',
-    stops: (count) => `${count} felsorolt pont`,
+    stops: (count) => `${count} megálló`,
     representativePhoto: 'A TÍPUS FOTÓJA',
     composition: 'TERVEZETT KOCSISORREND',
     coachOrder: 'Felsorolás sorrendben',
@@ -319,17 +349,56 @@ const copy = {
   },
 };
 
+function StopTimeValue({ scheduledTime, actualTime, label, text }) {
+  const scheduled = formatScheduledStopTime(scheduledTime);
+  const actual = formatScheduledStopTime(actualTime);
+  const difference = compareScheduledAndActualTime(scheduledTime, actualTime);
+  const actualStatus = difference == null ? 'actual'
+    : difference < 0 ? 'early'
+      : difference > 0 ? 'late'
+        : 'on-time';
+  const statusDescription = difference == null ? ''
+    : difference < 0 ? text.stopMinutesEarly(Math.abs(difference))
+      : difference > 0 ? text.stopMinutesLate(difference)
+        : text.stopOnTime;
+
+  return (
+    <div
+      className="station-time-value"
+      title={[
+        scheduled && `${label}: ${scheduled}`,
+        actual && `${text.actualTime}: ${actual}`,
+        statusDescription,
+      ].filter(Boolean).join(' · ')}
+    >
+      {scheduled && actual && difference !== 0 && (
+        <span className="station-time-planned is-superseded">
+          {scheduled}
+        </span>
+      )}
+      {actual ? (
+        <span className={`station-time-actual is-${actualStatus}`}>{actual}</span>
+      ) : (
+        <span className="station-time-planned">{scheduled}</span>
+      )}
+    </div>
+  );
+}
+
 function LiveTrainPanel({
   vehicle,
   stops,
   stationStatus,
+  liveDataStatus,
   compositionData,
   compositionStatus,
   text,
   detailCardRef,
   onClose,
 }) {
-  const reportedAt = formatTimestamp(vehicle.reportedAt, text.locale === 'hu' ? 'hu' : 'en');
+  const routeSummary = stops.length > 1
+    ? `${stops[0].name} – ${stops.at(-1).name}`
+    : null;
   const stopProgress = getStopProgress(
     stops,
     vehicle.currentStopSequence,
@@ -341,38 +410,31 @@ function LiveTrainPanel({
   return (
     <article className="detail-card" ref={detailCardRef}>
       <div className="detail-topline">
-        <span className="detail-kicker">{text.liveDetails}</span>
+        <button
+          className="back-to-map"
+          type="button"
+          aria-label={text.closeDetails}
+          onClick={onClose}
+        >
+          <span aria-hidden="true">←</span>{text.backToMap}
+        </button>
         <div className="detail-actions">
           <span className={`running-status${vehicle.positionStale ? ' delayed' : ''}`}>
             <i />{vehicle.positionStale ? text.livePositionStale : text.liveStatus}
           </span>
-          <button
-            className="close-details"
-            type="button"
-            aria-label={text.closeDetails}
-            onClick={onClose}
-          >×</button>
         </div>
       </div>
       <div className="service-heading">
         <div>
-          {(vehicle.routeId || vehicle.tripId) && (
-            <div className="service-number">{vehicle.routeId || vehicle.tripId}</div>
-          )}
+          {vehicle.routeId && <div className="service-number">{vehicle.routeId}</div>}
           <h2>{vehicle.label || text.liveNamePlaceholder}</h2>
+          {routeSummary && <p className="service-route-summary">({routeSummary})</p>}
         </div>
-        <span className="service-period">{text.liveDetails}</span>
+        <div className="service-period">
+          <span>{text.serviceDate}</span>
+          <strong>{getVagonWebDate(vehicle.reportedAt)}</strong>
+        </div>
       </div>
-      <div className="current-position">
-        <span>{text.livePosition}</span>
-        <strong>{vehicle.latitude.toFixed(5)}, {vehicle.longitude.toFixed(5)}</strong>
-        <small>
-          {vehicle.positionStale
-            ? text.livePositionStaleNote(reportedAt)
-            : text.livePositionNote(reportedAt)}
-        </small>
-      </div>
-
       {compositionStatus === 'ready' && compositionData?.trains?.length > 0 && (
         <div className="live-composition-lineups">
           {compositionData.trains.map((train, trainIndex) => (
@@ -387,11 +449,13 @@ function LiveTrainPanel({
           ))}
         </div>
       )}
-
-      <div className="route-stations">
+      <div className="route-stations live-route-stations">
         <div className="route-stations-heading">
-          <span>{text.routeStations}</span>
+          <span>{text.stopArrival}</span>
+          <span aria-hidden="true" />
+          <span>{text.stopDeparture}</span>
           <small>{text.stops(stops.length)}</small>
+          <span aria-hidden="true" />
         </div>
         {stationStatus === 'loading' ? (
           <p className="route-note">{text.stationLoading}</p>
@@ -399,19 +463,76 @@ function LiveTrainPanel({
           <ol>
             {stops.map((stop, index) => {
               const status = stopProgress?.statuses[index];
+              const hasBetweenPosition = stopProgress?.segmentIndex === index
+                && Number.isFinite(stopProgress.segmentProgress);
+              const stationClassName = [
+                status && `is-${status}`,
+                hasBetweenPosition && 'has-train-between',
+              ].filter(Boolean).join(' ');
               const statusLabel = status === 'passed' ? text.stopPassed
                 : status === 'current' ? text.stopCurrent
                   : status === 'next' ? text.stopNext
                     : status === 'upcoming' ? text.stopUpcoming
                       : null;
               return (
-                <li key={`${stop.name}-${index}`} className={status ? `is-${status}` : undefined}>
-                  <span className="station-marker" aria-hidden="true" />
-                  <div className="station-copy">
-                    <small>{index === 0 ? text.from : index === stops.length - 1 ? text.to : ''}</small>
-                    <strong>{stop.name}</strong>
-                    {statusLabel && <small className={`stop-progress is-${status}`}>{statusLabel}</small>}
+                <li key={`${stop.name}-${index}`} className={stationClassName || undefined}>
+                  <div
+                    className="station-time-arrival"
+                    aria-hidden={
+                      !stop.arrivalTime && !stop.actualArrivalTime
+                    }
+                  >
+                    <StopTimeValue
+                      scheduledTime={stop.arrivalTime}
+                      actualTime={stop.actualArrivalTime}
+                      label={text.stopArrival}
+                      text={text}
+                    />
                   </div>
+                  <span className={`station-marker${status ? ` is-${status}` : ''}`} aria-hidden="true">
+                    {status === 'current' && (
+                      <svg viewBox="0 0 24 24">
+                        <path d="M7 3h10a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3h-1l2 3h-2l-2-3h-4l-2 3H6l2-3H7a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3Zm0 2v7h10V5H7Zm0 9a1 1 0 1 0 0 2 1 1 0 0 0 0-2Zm10 0a1 1 0 1 0 0 2 1 1 0 0 0 0-2Z" />
+                      </svg>
+                    )}
+                  </span>
+                  {hasBetweenPosition && (
+                    <span
+                      className="train-between-marker"
+                      style={{ top: `${50 + (stopProgress.segmentProgress * 100)}%` }}
+                      role="img"
+                      aria-label={text.trainBetweenStops(stop.name, stops[index + 1].name)}
+                    >
+                      <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M7 3h10a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3h-1l2 3h-2l-2-3h-4l-2 3H6l2-3H7a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3Zm0 2v7h10V5H7Zm0 9a1 1 0 1 0 0 2 1 1 0 0 0 0-2Zm10 0a1 1 0 1 0 0 2 1 1 0 0 0 0-2Z" />
+                      </svg>
+                    </span>
+                  )}
+                  <div
+                    className="station-time-departure"
+                    aria-hidden={
+                      !stop.departureTime && !stop.actualDepartureTime
+                    }
+                  >
+                    <StopTimeValue
+                      scheduledTime={stop.departureTime}
+                      actualTime={stop.actualDepartureTime}
+                      label={text.stopDeparture}
+                      text={text}
+                    />
+                  </div>
+                  <div className="station-copy">
+                    <strong>{stop.name}</strong>
+                    {statusLabel && <small className={`stop-progress sr-only is-${status}`}>{statusLabel}</small>}
+                  </div>
+                  {(stop.liveDeparturePlatform || stop.liveArrivalPlatform || stop.platform) && (
+                    <span
+                      className="station-platform"
+                      aria-label={`${stop.liveDeparturePlatform || stop.liveArrivalPlatform ? text.livePlatform : text.scheduledPlatform}: ${stop.liveDeparturePlatform || stop.liveArrivalPlatform || stop.platform}`}
+                    >
+                      {stop.liveDeparturePlatform || stop.liveArrivalPlatform || stop.platform}
+                    </span>
+                  )}
                 </li>
               );
             })}
@@ -421,9 +542,11 @@ function LiveTrainPanel({
         )}
         {stops.length > 0 && (
           <p className="route-note">
-            {stationStatus === 'stale' ? text.stationSourceStale : text.stationSource}
-            {' · '}{stopProgress?.estimated && `${text.progressEstimated} · `}
-            {text.stationRouteNote}
+            {liveDataStatus === 'available'
+              ? text.mobileDataAvailable
+              : liveDataStatus === 'no_match' ? text.mobileDataNoMatch : text.mobileDataUnavailable}
+            {' · '}{stopProgress?.estimated && text.progressEstimated}
+            {stationStatus === 'stale' && ` · ${text.stationSourceStale}`}
           </p>
         )}
       </div>
@@ -483,8 +606,19 @@ function MapResizeHandler() {
   const map = useMap();
 
   useEffect(() => {
+    let frameId;
+    const container = map.getContainer();
+    const resizeObserver = new ResizeObserver(() => {
+      if (frameId !== undefined) window.cancelAnimationFrame(frameId);
+      frameId = window.requestAnimationFrame(() => map.invalidateSize({ pan: false }));
+    });
+    resizeObserver.observe(container);
     const timeoutId = window.setTimeout(() => map.invalidateSize({ pan: false }), 250);
-    return () => window.clearTimeout(timeoutId);
+    return () => {
+      resizeObserver.disconnect();
+      window.clearTimeout(timeoutId);
+      if (frameId !== undefined) window.cancelAnimationFrame(frameId);
+    };
   }, [map]);
 
   return null;
@@ -859,7 +993,9 @@ function App() {
   const [clockTime, setClockTime] = useState(() => new Date());
   const [liveVehicles, setLiveVehicles] = useState([]);
   const [liveStops, setLiveStops] = useState([]);
+  const [liveStopsVehicleKey, setLiveStopsVehicleKey] = useState(null);
   const [stationStatus, setStationStatus] = useState('idle');
+  const [liveDataStatus, setLiveDataStatus] = useState('idle');
   const [liveComposition, setLiveComposition] = useState(null);
   const [compositionStatus, setCompositionStatus] = useState('idle');
   const [feedStatus, setFeedStatus] = useState('loading');
@@ -871,6 +1007,14 @@ function App() {
   const selectedTrain = trains.find((train) => train.trainNumber === selectedTrainNumber);
   const selectedLiveServiceDate = selectedLiveVehicle
     ? getVagonWebDate(selectedLiveVehicle.reportedAt)
+    : null;
+  const selectedLiveVehicleKey = selectedLiveVehicle
+    ? [
+      selectedLiveVehicle.id,
+      selectedLiveVehicle.tripId,
+      selectedLiveVehicle.label,
+      selectedLiveServiceDate,
+    ].join(':')
     : null;
   const hasSelection = Boolean(selectedTrain || selectedLiveVehicle);
   const mapVehicles = includeSelectedVehicle(liveVehicles, selectedLiveVehicle);
@@ -955,26 +1099,35 @@ function App() {
   useEffect(() => {
     if (!selectedLiveVehicle) {
       setLiveStops([]);
+      setLiveStopsVehicleKey(null);
       setStationStatus('idle');
+      setLiveDataStatus('idle');
       return undefined;
     }
 
     const trainNumber = selectedLiveVehicle.label?.match(/\b\d{3,6}\b/)?.[0];
     if (!selectedLiveVehicle.tripId && !trainNumber) {
       setLiveStops([]);
+      setLiveStopsVehicleKey(null);
       setStationStatus('unavailable');
+      setLiveDataStatus('unavailable');
       return undefined;
     }
 
     const controller = new AbortController();
+    let timeoutId;
+    let isActive = true;
     setLiveStops([]);
+    setLiveStopsVehicleKey(null);
     setStationStatus('loading');
+    setLiveDataStatus('loading');
 
     async function loadStations() {
       try {
         const params = new URLSearchParams();
         if (selectedLiveVehicle.tripId) params.set('tripId', selectedLiveVehicle.tripId);
         if (trainNumber) params.set('trainNumber', trainNumber);
+        if (selectedLiveServiceDate) params.set('date', selectedLiveServiceDate);
         params.set('latitude', String(selectedLiveVehicle.latitude));
         params.set('longitude', String(selectedLiveVehicle.longitude));
         const url = `/api/trip-stations?${params}`;
@@ -989,8 +1142,16 @@ function App() {
           && payload.stops.every((stop) => (
             typeof stop.name === 'string'
             && (stop.sequence == null || Number.isInteger(stop.sequence))
+            && (stop.stationId == null || typeof stop.stationId === 'string')
             && (stop.latitude == null || Number.isFinite(stop.latitude))
             && (stop.longitude == null || Number.isFinite(stop.longitude))
+            && (stop.platform == null || typeof stop.platform === 'string')
+            && (stop.liveArrivalPlatform == null || typeof stop.liveArrivalPlatform === 'string')
+            && (stop.liveDeparturePlatform == null || typeof stop.liveDeparturePlatform === 'string')
+            && (stop.arrivalTime == null || typeof stop.arrivalTime === 'string')
+            && (stop.departureTime == null || typeof stop.departureTime === 'string')
+            && (stop.actualArrivalTime == null || typeof stop.actualArrivalTime === 'string')
+            && (stop.actualDepartureTime == null || typeof stop.actualDepartureTime === 'string')
           ))
           ? payload.stops
           : payload.stations.map((name) => ({
@@ -998,20 +1159,40 @@ function App() {
             sequence: null,
             latitude: null,
             longitude: null,
+            platform: null,
+            arrivalTime: null,
+            departureTime: null,
           }));
         setLiveStops(stops);
+        setLiveStopsVehicleKey(selectedLiveVehicleKey);
         setStationStatus(payload.stale ? 'stale' : payload.stations.length > 0 ? 'ready' : 'unavailable');
+        setLiveDataStatus(
+          ['available', 'no_match'].includes(payload.liveDataStatus)
+            ? payload.liveDataStatus
+            : 'unavailable',
+        );
       } catch (error) {
-        if (error.name !== 'AbortError') setStationStatus('unavailable');
+        if (error.name !== 'AbortError') {
+          setStationStatus('unavailable');
+          setLiveDataStatus('unavailable');
+        }
+      } finally {
+        if (isActive) timeoutId = window.setTimeout(loadStations, 60_000);
       }
     }
 
     loadStations();
-    return () => controller.abort();
+    return () => {
+      isActive = false;
+      window.clearTimeout(timeoutId);
+      controller.abort();
+    };
   }, [
     selectedLiveVehicle?.id,
     selectedLiveVehicle?.tripId,
     selectedLiveVehicle?.label,
+    selectedLiveServiceDate,
+    selectedLiveVehicleKey,
   ]);
 
   useEffect(() => {
@@ -1160,14 +1341,15 @@ function App() {
         </div>
       </header>
 
-      <section className={`workspace${hasSelection ? ' has-selection' : ''}`}>
+      <section className={`workspace${hasSelection ? ' has-selection' : ''}${selectedLiveVehicle ? ' live-selection' : ''}`}>
         {hasSelection && (
-        <aside className="train-sidebar">
+        <aside className={`train-sidebar${selectedLiveVehicle ? ' is-live' : ''}`}>
           {selectedLiveVehicle ? (
             <LiveTrainPanel
               vehicle={selectedLiveVehicle}
               stops={liveStops}
               stationStatus={stationStatus}
+              liveDataStatus={liveDataStatus}
               compositionData={liveComposition}
               compositionStatus={compositionStatus}
               text={text}
@@ -1357,6 +1539,11 @@ function App() {
             <MapResizeHandler />
             <VectorMapLayer />
             <ZoomControl position="topleft" zoomInTitle={text.zoomIn} zoomOutTitle={text.zoomOut} />
+            <SelectedRouteOverlay
+              stops={selectedLiveVehicleKey === liveStopsVehicleKey ? liveStops : []}
+              currentStopSequence={selectedLiveVehicle?.currentStopSequence}
+              focusKey={selectedLiveVehicleKey === liveStopsVehicleKey ? selectedLiveVehicleKey : null}
+            />
             {mapVehicles.map((vehicle) => (
               <AnimatedTrainMarker
                 key={vehicle.id}

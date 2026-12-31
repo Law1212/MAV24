@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { decodeVehiclePositions } from './gtfs.js';
 import { mergeRecentPositions } from './feedSnapshot.js';
+import { addMobileStopTimes } from './mavMobile.js';
 import { getTripStations } from './staticTimetable.js';
 import { getVagonWebComposition } from './vagonweb.js';
 import { getVagonWebGalleryPhoto } from './vagonwebPhotos.js';
@@ -20,18 +21,23 @@ let lastAttemptAt = 0;
 let lastRefreshStale = false;
 let refreshInFlight = null;
 
+function getBudapestServiceDate() {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Europe/Budapest',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date());
+  const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+  return `${values.year}-${values.month}-${values.day}`;
+}
+
 class FeedError extends Error {
   constructor(message, statusCode, code) {
     super(message);
     this.statusCode = statusCode;
     this.code = code;
   }
-}
-
-function logPositionRefresh(updatedCount, staleCount, totalCount) {
-  console.info(
-    `MÁV positions: ${updatedCount} updated, ${staleCount} not updated (stale), ${totalCount} shown.`,
-  );
 }
 
 async function refreshFeed() {
@@ -74,8 +80,6 @@ async function getFeedSnapshot() {
       const mergedSnapshot = mergeRecentPositions(cachedSnapshot, snapshot);
       cachedSnapshot = mergedSnapshot;
       lastRefreshStale = mergedSnapshot.stale;
-      const staleCount = mergedSnapshot.vehicles.filter((vehicle) => vehicle.positionStale).length;
-      logPositionRefresh(snapshot.vehicles.length, staleCount, mergedSnapshot.vehicles.length);
       return mergedSnapshot;
     })
     .catch((error) => {
@@ -87,11 +91,8 @@ async function getFeedSnapshot() {
           vehicles: [],
           stale: true,
         });
-        const staleCount = cachedSnapshot.vehicles.filter((vehicle) => vehicle.positionStale).length;
-        logPositionRefresh(0, staleCount, cachedSnapshot.vehicles.length);
         return { ...cachedSnapshot, stale: true };
       }
-      logPositionRefresh(0, 0, 0);
       if (error instanceof FeedError) throw error;
       throw new FeedError('The MÁV live feed is currently unavailable.', 502, 'feed_unavailable');
     })
@@ -120,13 +121,19 @@ app.get('/api/trip-stations', async (request, response) => {
   response.set('Cache-Control', 'no-store');
   const tripId = request.query.tripId;
   const trainNumber = request.query.trainNumber;
+  const serviceDate = request.query.date;
   const latitude = request.query.latitude === undefined ? null : Number(request.query.latitude);
   const longitude = request.query.longitude === undefined ? null : Number(request.query.longitude);
   const validTripId = typeof tripId === 'string' && tripId.trim().length > 0 && tripId.length <= 256;
   const validTrainNumber = typeof trainNumber === 'string' && /^\d{3,6}$/.test(trainNumber);
+  const validServiceDate = typeof serviceDate === 'string'
+    && /^\d{4}-\d{2}-\d{2}$/.test(serviceDate)
+    && !Number.isNaN(Date.parse(`${serviceDate}T00:00:00Z`))
+    && new Date(`${serviceDate}T00:00:00Z`).toISOString().slice(0, 10) === serviceDate;
   const hasCoordinates = request.query.latitude !== undefined || request.query.longitude !== undefined;
   if (
     (!validTripId && !validTrainNumber)
+    || (serviceDate !== undefined && !validServiceDate)
     || (hasCoordinates && (
       !Number.isFinite(latitude)
       || !Number.isFinite(longitude)
@@ -141,9 +148,20 @@ app.get('/api/trip-stations', async (request, response) => {
   }
 
   try {
+    const timetable = await getTripStations(validTripId ? tripId : null, {
+      trainNumber: validTrainNumber ? trainNumber : null,
+      latitude,
+      longitude,
+    });
+    const mobileData = await addMobileStopTimes(
+      timetable.stops,
+      validTrainNumber ? trainNumber : null,
+      validServiceDate ? serviceDate : getBudapestServiceDate(),
+    );
     response.json({
       tripId: validTripId ? tripId : null,
-      ...await getTripStations(validTripId ? tripId : null, { trainNumber, latitude, longitude }),
+      ...timetable,
+      ...mobileData,
     });
   } catch (error) {
     if (Number.isInteger(error.statusCode)) {

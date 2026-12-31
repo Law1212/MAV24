@@ -15,14 +15,24 @@ static timetable using the live trip ID, with a train-number fallback when the
 realtime trip ID has no static match. The server checks the ZIP's
 `.last-modified` file before downloading it, and limits ZIP downloads to ten per
 rolling hour. The listed stops are scheduled stops and may not reflect a live
-detour. Passed, current, and upcoming stops use the live feed's stop sequence
-when available; otherwise progress is estimated from the reported position and
-scheduled stop coordinates. If a live-feed refresh briefly contains no positioned
-vehicles, the server keeps the latest positions marked stale for up to one minute
-instead of clearing the map immediately.
-After each upstream refresh, the server console logs the number of positions
-updated from the feed, positions not updated and retained as stale, and total
-positions currently shown. A failed refresh logs zero updated positions.
+detour. Exact scheduled arrival and departure times from GTFS are shown per stop.
+The server also queries the documented MÁV mobile station-info service for each
+stop, matching by train number, route endpoints, and scheduled times. When that
+service supplies actual arrival/departure times or platform data, they are shown
+alongside the GTFS schedule; scheduled values remain the fallback. Mobile API
+responses are cached for 45 seconds and station requests are concurrency-limited.
+The integration follows the unofficial API described in the
+[NZX MÁV API server documentation](https://nzx.hu/mav-api/other/servers) and
+uses its production PR endpoint. `MAV_MOBILE_API_BASE_URL` and
+`MAV_MOBILE_API_UAID` can override the documented defaults. This
+reverse-engineered service may be unavailable or change without notice. The app
+does not infer early/on-time/late status from train coordinates.
+Passed, current, and upcoming stops use the live feed's stop sequence when
+available; otherwise progress is estimated from the reported position and
+scheduled stop coordinates.
+If a live-feed refresh briefly contains no positioned vehicles, the server keeps
+the latest positions marked stale for up to one minute instead of clearing the
+map immediately.
 
 ## VagonWeb planned compositions
 
@@ -48,8 +58,8 @@ The images are served locally, and each matched diagram links to its catalog
 page with a visible source credit.
 
 <p align="center">
-  <img src="public/assets/readme/map3.png" alt="Screenshot of the app's map" width="700">
+  <img src="public/assets/readme/map5.png" alt="Screenshot of the app's map" width="700">
 </p>
 <p align="center">
-  <img src="public/assets/readme/map4.png" alt="Screenshot of the app's map" width="700">
+  <img src="public/assets/readme/map6.png" alt="Screenshot of the app's map" width="700">
 </p>

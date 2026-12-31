@@ -20,11 +20,11 @@ function createArchive(files) {
 test('builds ordered station lists from GTFS stops and stop_times', async () => {
   const zip = await createArchive({
     'MAV/stops.txt': [
-      'stop_id,stop_name,stop_lat,stop_lon',
-      's1,"Budapest, Keleti",47.498,19.040',
-      's2,Győr,47.684,17.635',
-      's3,Szeged,46.253,20.141',
-      's4,,0,0',
+      'stop_id,stop_name,stop_lat,stop_lon,platform_code',
+      's1,"Budapest, Keleti",47.498,19.040,6',
+      's2,Győr,47.684,17.635,4',
+      's3,Szeged,46.253,20.141,',
+      's4,,0,0,',
     ].join('\n'),
     'MAV/trips.txt': [
       'route_id,service_id,trip_id,trip_short_name',
@@ -32,11 +32,11 @@ test('builds ordered station lists from GTFS stops and stop_times', async () => 
       'r2,svc,trip-2,36423',
     ].join('\n'),
     'MAV/stop_times.txt': [
-      'trip_id,stop_id,stop_sequence',
-      'trip-1,s2,2',
-      'trip-2,s3,1',
-      'trip-1,s1,1',
-      'trip-1,s4,3',
+      'trip_id,stop_id,stop_sequence,arrival_time,departure_time',
+      'trip-1,s2,2,09:05:00,09:07:00',
+      'trip-2,s3,1,25:10:00,25:10:00',
+      'trip-1,s1,1,,08:30:00',
+      'trip-1,s4,3,,',
     ].join('\n'),
   });
 
@@ -48,9 +48,29 @@ test('builds ordered station lists from GTFS stops and stop_times', async () => 
   const index = await buildTimetableIndex(zip);
   assert.equal(index.stationsByTrainNumber['36423'].length, 2);
   assert.deepEqual(index.stopsByTrip['trip-1'], [
-    { sequence: 1, name: 'Budapest, Keleti', latitude: 47.498, longitude: 19.04 },
-    { sequence: 2, name: 'Győr', latitude: 47.684, longitude: 17.635 },
+    {
+      sequence: 1,
+      stationId: 's1',
+      name: 'Budapest, Keleti',
+      latitude: 47.498,
+      longitude: 19.04,
+      platform: '6',
+      arrivalTime: null,
+      departureTime: '08:30:00',
+    },
+    {
+      sequence: 2,
+      stationId: 's2',
+      name: 'Győr',
+      latitude: 47.684,
+      longitude: 17.635,
+      platform: '4',
+      arrivalTime: '09:05:00',
+      departureTime: '09:07:00',
+    },
   ]);
+  assert.equal(index.stopsByTrip['trip-2'][0].arrivalTime, '25:10:00');
+  assert.equal(index.stopsByTrip['trip-2'][0].platform, null);
   assert.deepEqual(
     findStations(index, null, '36423', 47.50, 19.05),
     ['Budapest, Keleti', 'Győr'],
@@ -67,9 +87,9 @@ test('builds ordered station lists from GTFS stops and stop_times', async () => 
 
 test('builds station lists when the archive is a Uint8Array', async () => {
   const zip = await createArchive({
-    'MAV/stops.txt': 'stop_id,stop_name,stop_lat,stop_lon\ns1,Budapest,47.498,19.040',
+    'MAV/stops.txt': 'stop_id,stop_name,stop_lat,stop_lon,platform_code\ns1,Budapest,47.498,19.040,',
     'MAV/trips.txt': 'route_id,service_id,trip_id,trip_short_name\nr1,svc,trip-1,36423',
-    'MAV/stop_times.txt': 'trip_id,stop_id,stop_sequence\ntrip-1,s1,1',
+    'MAV/stop_times.txt': 'trip_id,stop_id,stop_sequence,arrival_time,departure_time\ntrip-1,s1,1,08:00:00,08:00:00',
   });
 
   assert.deepEqual(await buildStationsByTrip(new Uint8Array(zip)), {

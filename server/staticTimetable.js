@@ -12,7 +12,7 @@ const timetableUrl = 'https://nap.mavcsoport.hu/mav/download.php?file=gtfsMavMen
 const checkIntervalMs = 15 * 60_000;
 const downloadWindowMs = 60 * 60_000;
 const maximumDownloadsPerHour = 10;
-const cacheVersion = 3;
+const cacheVersion = 6;
 
 let cachePromise;
 let lastCheckedAt = 0;
@@ -37,7 +37,7 @@ async function loadCache() {
     .then((contents) => {
       const state = JSON.parse(contents);
       if (
-        ![1, 2, cacheVersion].includes(state.version)
+        ![1, 2, 3, 4, 5, cacheVersion].includes(state.version)
         || typeof state.stationsByTrip !== 'object'
         || !Array.isArray(state.downloadAttempts)
       ) {
@@ -153,9 +153,11 @@ export async function buildTimetableIndex(zipBytes) {
       const latitude = Number(stop.stop_lat);
       const longitude = Number(stop.stop_lon);
       stationNames.set(stop.stop_id, {
+        stationId: stop.stop_id,
         name: stop.stop_name.trim(),
         latitude: Number.isFinite(latitude) ? latitude : null,
         longitude: Number.isFinite(longitude) ? longitude : null,
+        platform: stop.platform_code?.trim() || null,
       });
     }
   }
@@ -174,7 +176,12 @@ export async function buildTimetableIndex(zipBytes) {
     if (!tripId || !stop || !Number.isFinite(sequence)) continue;
 
     const tripStops = stationsByTrip.get(tripId) ?? [];
-    tripStops.push({ sequence, ...stop });
+    tripStops.push({
+      sequence,
+      ...stop,
+      arrivalTime: stopTime.arrival_time || null,
+      departureTime: stopTime.departure_time || null,
+    });
     stationsByTrip.set(tripId, tripStops);
   }
 
@@ -182,21 +189,47 @@ export async function buildTimetableIndex(zipBytes) {
   for (const [tripId, tripStops] of stationsByTrip) {
     const stops = tripStops.sort((left, right) => left.sequence - right.sequence);
     result.stationsByTrip[tripId] = stops.map((stop) => stop.name);
-    result.stopsByTrip[tripId] = stops.map(({ sequence, name, latitude, longitude }) => ({
+    result.stopsByTrip[tripId] = stops.map(({
       sequence,
+      stationId,
       name,
       latitude,
       longitude,
+      platform,
+      arrivalTime,
+      departureTime,
+    }) => ({
+      sequence,
+      stationId,
+      name,
+      latitude,
+      longitude,
+      platform,
+      arrivalTime,
+      departureTime,
     }));
 
     const trainNumber = trainNumberByTrip.get(tripId);
     if (trainNumber) {
       const candidates = result.stationsByTrainNumber[trainNumber] ?? [];
-      candidates.push(stops.map(({ sequence, name, latitude, longitude }) => ({
+      candidates.push(stops.map(({
         sequence,
+        stationId,
         name,
         latitude,
         longitude,
+        platform,
+        arrivalTime,
+        departureTime,
+      }) => ({
+        sequence,
+        stationId,
+        name,
+        latitude,
+        longitude,
+        platform,
+        arrivalTime,
+        departureTime,
       })));
       result.stationsByTrainNumber[trainNumber] = candidates;
     }
@@ -323,7 +356,16 @@ export async function getTripStations(tripId, { trainNumber, latitude, longitude
       return {
         stations: cachedStations,
         stops: findStops(state, tripId, trainNumber, latitude, longitude)
-          ?? cachedStations.map((name) => ({ sequence: null, name, latitude: null, longitude: null })),
+          ?? cachedStations.map((name) => ({
+            sequence: null,
+            stationId: null,
+            name,
+            latitude: null,
+            longitude: null,
+            platform: null,
+            arrivalTime: null,
+            departureTime: null,
+          })),
         stale: true,
       };
     }
@@ -334,7 +376,16 @@ export async function getTripStations(tripId, { trainNumber, latitude, longitude
   return {
     stations,
     stops: findStops(state, tripId, trainNumber, latitude, longitude)
-      ?? stations.map((name) => ({ sequence: null, name, latitude: null, longitude: null })),
+      ?? stations.map((name) => ({
+        sequence: null,
+        stationId: null,
+        name,
+        latitude: null,
+        longitude: null,
+        platform: null,
+        arrivalTime: null,
+        departureTime: null,
+      })),
     stale: lastCheckFailed,
   };
 }

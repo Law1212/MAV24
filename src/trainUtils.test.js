@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { getStopProgress, includeSelectedVehicle } from './trainUtils.js';
+import {
+  compareScheduledAndActualTime,
+  formatScheduledStopTime,
+  getStopProgress,
+  includeSelectedVehicle,
+} from './trainUtils.js';
 
 const stops = [
   { sequence: 1, name: 'A', latitude: 47, longitude: 19 },
@@ -8,6 +13,21 @@ const stops = [
   { sequence: 3, name: 'C', latitude: 47, longitude: 19.2 },
   { sequence: 4, name: 'D', latitude: 47, longitude: 19.3 },
 ];
+
+test('formats exact GTFS stop times including after-midnight service times', () => {
+  assert.equal(formatScheduledStopTime('08:05:00'), '08:05');
+  assert.equal(formatScheduledStopTime('25:14:00'), '01:14 (+1d)');
+  assert.equal(formatScheduledStopTime(null), null);
+  assert.equal(formatScheduledStopTime('25:99:00'), null);
+});
+
+test('compares actual stop times with the planned time across midnight', () => {
+  assert.equal(compareScheduledAndActualTime('12:00:00', '12:08'), 8);
+  assert.equal(compareScheduledAndActualTime('12:00', '11:58:00'), -2);
+  assert.equal(compareScheduledAndActualTime('12:00', '12:00'), 0);
+  assert.equal(compareScheduledAndActualTime('23:55', '00:05'), 10);
+  assert.equal(compareScheduledAndActualTime('invalid', '12:05'), null);
+});
 
 test('keeps a selected vehicle in the map list when the live feed omits it', () => {
   const selected = { id: 'vehicle-1', positionStale: true };
@@ -24,19 +44,28 @@ test('does not duplicate a selected vehicle that is still in the live feed', () 
 });
 
 test('marks passed, current, and upcoming stops from the live stop sequence', () => {
-  assert.deepEqual(getStopProgress(stops, 2, 1, 47, 19.1), {
-    estimated: false,
-    statuses: ['passed', 'current', 'next', 'upcoming'],
-  });
-  assert.deepEqual(getStopProgress(stops, 2, 2, 47, 19.1), {
-    estimated: false,
-    statuses: ['passed', 'next', 'upcoming', 'upcoming'],
-  });
+  const stopped = getStopProgress(stops, 2, 1, 47, 19.1);
+  assert.equal(stopped.estimated, false);
+  assert.equal(stopped.segmentIndex, null);
+  assert.equal(stopped.segmentProgress, null);
+  assert.deepEqual(stopped.statuses, ['passed', 'current', 'next', 'upcoming']);
+
+  const inTransit = getStopProgress(stops, 2, 2, 47, 19.05);
+  assert.equal(inTransit.estimated, false);
+  assert.equal(inTransit.segmentIndex, 0);
+  assert.ok(Math.abs(inTransit.segmentProgress - 0.5) < 1e-6);
+  assert.deepEqual(inTransit.statuses, ['passed', 'next', 'upcoming', 'upcoming']);
+
+  const withoutCoordinates = getStopProgress(stops, 2, 2, null, null);
+  assert.equal(withoutCoordinates.segmentIndex, 0);
+  assert.equal(withoutCoordinates.segmentProgress, 0.5);
+  assert.equal(withoutCoordinates.estimated, true);
 });
 
 test('estimates progress along the closest scheduled route segment', () => {
-  assert.deepEqual(getStopProgress(stops, null, null, 47, 19.15), {
-    estimated: true,
-    statuses: ['passed', 'passed', 'next', 'upcoming'],
-  });
+  const progress = getStopProgress(stops, null, null, 47, 19.15);
+  assert.equal(progress.estimated, true);
+  assert.equal(progress.segmentIndex, 1);
+  assert.ok(Math.abs(progress.segmentProgress - 0.5) < 1e-6);
+  assert.deepEqual(progress.statuses, ['passed', 'passed', 'next', 'upcoming']);
 });
