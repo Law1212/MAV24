@@ -10,9 +10,24 @@ import {
   getCurrentTrainSection,
   getPresentCoaches,
   getStopProgress,
+  getTrainServiceType,
   includeSelectedVehicle,
   isVehiclePresentOnSection,
 } from './trainUtils.js';
+
+const trainServiceIconSources = {
+  EuroCity: '/assets/trainIcons/EuroCity.png',
+  EuroNight: '/assets/trainIcons/EuroNight.png',
+  InterCity: '/assets/trainIcons/InterCity.png',
+  InterRegio: '/assets/trainIcons/InterRe%CC%81gio%CC%81.png',
+  Railjet: '/assets/trainIcons/Railjet.png',
+  InterPici: '/assets/trainIcons/InterPici.png',
+  Expressz: '/assets/trainIcons/Expressz.png',
+  Gyors: '/assets/trainIcons/Gyors.png',
+  'Személy': '/assets/trainIcons/Szeme%CC%81ly.png',
+  Sebes: '/assets/trainIcons/Sebes.png',
+  VIP: '/assets/trainIcons/VIP.png',
+};
 
 const copy = {
   en: {
@@ -387,8 +402,17 @@ function StopTimeValue({ scheduledTime, actualTime, label, text }) {
   );
 }
 
+function TrainServiceIcon({ identifiers, reportedServiceType }) {
+  const serviceType = reportedServiceType
+    ? getTrainServiceType(reportedServiceType)
+    : getTrainServiceType(...identifiers);
+  const source = trainServiceIconSources[serviceType];
+  return source ? <img className="train-service-icon" src={source} alt={serviceType} /> : null;
+}
+
 function LiveTrainPanel({
   vehicle,
+  serviceType,
   stops,
   stationStatus,
   liveDataStatus,
@@ -427,10 +451,16 @@ function LiveTrainPanel({
         </div>
       </div>
       <div className="service-heading">
-        <div>
-          {vehicle.routeId && <div className="service-number">{vehicle.routeId}</div>}
-          <h2>{vehicle.label || text.liveNamePlaceholder}</h2>
-          {routeSummary && <p className="service-route-summary">({routeSummary})</p>}
+        <div className="service-identity">
+          <TrainServiceIcon
+            identifiers={[vehicle.routeId, vehicle.label]}
+            reportedServiceType={serviceType}
+          />
+          <div className="service-identity-copy">
+            {vehicle.routeId && <div className="service-number">{vehicle.routeId}</div>}
+            <h2>{vehicle.label || text.liveNamePlaceholder}</h2>
+            {routeSummary && <p className="service-route-summary">({routeSummary})</p>}
+          </div>
         </div>
         <div className="service-period">
           <span>{text.serviceDate}</span>
@@ -995,6 +1025,7 @@ function App() {
   const [clockTime, setClockTime] = useState(() => new Date());
   const [liveVehicles, setLiveVehicles] = useState([]);
   const [liveStops, setLiveStops] = useState([]);
+  const [liveServiceType, setLiveServiceType] = useState(null);
   const [liveStopsVehicleKey, setLiveStopsVehicleKey] = useState(null);
   const [stationStatus, setStationStatus] = useState('idle');
   const [liveDataStatus, setLiveDataStatus] = useState('idle');
@@ -1114,6 +1145,7 @@ function App() {
   useEffect(() => {
     if (!selectedLiveVehicle) {
       setLiveStops([]);
+      setLiveServiceType(null);
       setLiveStopsVehicleKey(null);
       setStationStatus('idle');
       setLiveDataStatus('idle');
@@ -1123,6 +1155,7 @@ function App() {
     const trainNumber = selectedLiveVehicle.label?.match(/\b\d{3,6}\b/)?.[0];
     if (!selectedLiveVehicle.tripId && !trainNumber) {
       setLiveStops([]);
+      setLiveServiceType(null);
       setLiveStopsVehicleKey(null);
       setStationStatus('unavailable');
       setLiveDataStatus('unavailable');
@@ -1133,6 +1166,7 @@ function App() {
     let timeoutId;
     let isActive = true;
     setLiveStops([]);
+    setLiveServiceType(null);
     setLiveStopsVehicleKey(null);
     setStationStatus('loading');
     setLiveDataStatus('loading');
@@ -1151,6 +1185,9 @@ function App() {
         if (!response.ok) throw new Error(payload.error ?? 'Station list is unavailable.');
         if (!Array.isArray(payload.stations) || payload.stations.some((station) => typeof station !== 'string')) {
           throw new Error('The station list response is invalid.');
+        }
+        if (payload.serviceType != null && typeof payload.serviceType !== 'string') {
+          throw new Error('The train service type response is invalid.');
         }
         const stops = Array.isArray(payload.stops)
           && payload.stops.length === payload.stations.length
@@ -1179,6 +1216,7 @@ function App() {
             departureTime: null,
           }));
         setLiveStops(stops);
+        setLiveServiceType(payload.serviceType ?? null);
         setLiveStopsVehicleKey(selectedLiveVehicleKey);
         setStationStatus(payload.stale ? 'stale' : payload.stations.length > 0 ? 'ready' : 'unavailable');
         setLiveDataStatus(
@@ -1362,6 +1400,7 @@ function App() {
           {selectedLiveVehicle ? (
             <LiveTrainPanel
               vehicle={selectedLiveVehicle}
+              serviceType={liveServiceType}
               stops={liveStops}
               stationStatus={stationStatus}
               liveDataStatus={liveDataStatus}
@@ -1386,9 +1425,12 @@ function App() {
               </div>
             </div>
             <div className="service-heading">
-              <div>
-                <div className="service-number">{selectedTrain.trainNumber}</div>
-                <h2>{selectedTrain.name}</h2>
+              <div className="service-identity">
+                <TrainServiceIcon identifiers={[selectedTrain.trainNumber, selectedTrain.name]} />
+                <div className="service-identity-copy">
+                  <div className="service-number">{selectedTrain.trainNumber}</div>
+                  <h2>{selectedTrain.name}</h2>
+                </div>
               </div>
               <span className="service-period">{text.planned}</span>
             </div>

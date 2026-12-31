@@ -12,6 +12,7 @@ function stationRow(stationId, overrides = {}) {
         InduloAllomasKod: '005504507',
         CelAllomasKod: '005504560',
       },
+      Tipus: [{ Vonatnem: 'InterRégió' }],
       IndVagany: '3',
       ErkVagany: '2',
       ...overrides.Vonat,
@@ -66,6 +67,7 @@ test('merges matched MÁV mobile actual times and platforms onto scheduled stops
   const result = await addMobileStopTimes(stops, '36423', serviceDate);
 
   assert.equal(result.liveDataStatus, 'available');
+  assert.equal(result.serviceType, 'InterRégió');
   assert.equal(result.stops[0].actualDepartureTime, '08:32');
   assert.equal(result.stops[0].liveDeparturePlatform, '3');
   assert.equal(result.stops[1].actualArrivalTime, '09:09');
@@ -109,6 +111,31 @@ test('normalizes GTFS stop IDs before requesting mobile actual times', async (t)
   assert.equal(result.stops[0].actualDepartureTime, '08:32');
   assert.equal(result.stops[1].actualArrivalTime, '10:04');
   assert.deepEqual(requestedStationIds.sort(), ['006504507', '006504560']);
+});
+
+test('returns MÁV mobile train type metadata for személyvonat services', async (t) => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => responseWithRows([
+    stationRow('005509999', {
+      Vonat: {
+        Tipus: [{ Vonatnem: 'személyvonat', VonatnemRovid: 'VESz' }],
+        Viszonylat: {
+          InduloAllomasKod: '005509999',
+          CelAllomasKod: '005509999',
+        },
+      },
+      Ido: { IndMenetrendi: '08:30', IndTeny: '08:32' },
+    }),
+  ]);
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  const result = await addMobileStopTimes([
+    { stationId: '005509999', name: 'Origin', departureTime: '08:30:00' },
+  ], '36423', serviceDate);
+
+  assert.equal(result.serviceType, 'személyvonat');
 });
 
 test('does not attach station-board rows for a different train', async (t) => {

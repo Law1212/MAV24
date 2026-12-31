@@ -31,6 +31,13 @@ function readText(value) {
   return text || null;
 }
 
+function getTrainServiceType(train) {
+  if (Array.isArray(train?.Tipus)) {
+    return train.Tipus.map((type) => readText(type?.Vonatnem)).find(Boolean) ?? null;
+  }
+  return readText(train?.Tipus);
+}
+
 function getMobileStationId(stationId) {
   if (typeof stationId !== 'string') return null;
   return /^(\d{6,12})(?:_\d+)?$/.exec(stationId)?.[1] ?? null;
@@ -125,6 +132,7 @@ export async function addMobileStopTimes(stops, trainNumber, date) {
 
   const stationResults = new Map();
   let nextIndex = 0;
+  let serviceType = null;
   const workers = Array.from({ length: Math.min(stationRequestConcurrency, stationIds.length) }, async () => {
     while (nextIndex < stationIds.length) {
       const stationId = stationIds[nextIndex];
@@ -148,6 +156,7 @@ export async function addMobileStopTimes(stops, trainNumber, date) {
     const match = findMatchingTrain(rows, stops, index, validTrainNumber);
     if (!match) return stop;
     matchedStopCount += 1;
+    serviceType ??= getTrainServiceType(match.Vonat);
 
     return {
       ...stop,
@@ -160,6 +169,7 @@ export async function addMobileStopTimes(stops, trainNumber, date) {
 
   return {
     stops: enrichedStops,
+    serviceType,
     liveDataStatus: matchedStopCount > 0
       ? 'available'
       : successfulStationCount > 0 ? 'no_match' : 'unavailable',

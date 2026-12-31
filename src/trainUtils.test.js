@@ -4,6 +4,7 @@ import {
   compareScheduledAndActualTime,
   formatScheduledStopTime,
   getStopProgress,
+  getTrainServiceType,
   includeSelectedVehicle,
 } from './trainUtils.js';
 
@@ -41,6 +42,16 @@ test('does not duplicate a selected vehicle that is still in the live feed', () 
   const vehicles = [selected, { id: 'vehicle-2' }];
 
   assert.equal(includeSelectedVehicle(vehicles, selected), vehicles);
+});
+
+test('identifies train service types from service names and abbreviations', () => {
+  assert.equal(getTrainServiceType('143 TISZA - SZAMOS EuroCity'), 'EuroCity');
+  assert.equal(getTrainServiceType('EN 476'), 'EuroNight');
+  assert.equal(getTrainServiceType('InterCity 352'), 'InterCity');
+  assert.equal(getTrainServiceType('railjet 62'), 'Railjet');
+  assert.equal(getTrainServiceType('személyvonat'), 'Személy');
+  assert.equal(getTrainServiceType('InterRégió'), 'InterRegio');
+  assert.equal(getTrainServiceType('Hernád'), null);
 });
 
 test('marks passed, current, and upcoming stops from the live stop sequence', () => {

@@ -383,6 +383,9 @@ body, .app-shell { background: #f5f6f2; }
 .train-sidebar .service-heading { padding: 12px 0; }
 .train-sidebar .service-heading h2 { color: #f5f7f8; font-size: 22px; }
 .train-sidebar .service-number { color: #91b6ff; }
+.service-identity { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.service-identity-copy { min-width: 0; }
+.train-service-icon { display: block; box-sizing: border-box; width: 42px; height: auto; flex: none; padding: 2px; border-radius: 4px; background: #fff; }
 .train-sidebar .delay-chip { color: #ffe083; border-color: #65582b; background: #393522; }
 .train-sidebar .delay-chip small { color: #c9b874; }
 .train-sidebar .journey { background: #2e3740; }

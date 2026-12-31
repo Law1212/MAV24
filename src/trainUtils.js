@@ -2,6 +2,29 @@ export function normalizeTrainNumber(value) {
   return value.trim().replace(/\s+/g, '').toLocaleUpperCase('en');
 }
 
+export function getTrainServiceType(...values) {
+  const searchable = values
+    .filter(Boolean)
+    .join(' ')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLocaleLowerCase('en');
+  const services = [
+    ['EuroCity', /\b(?:euro\s*city|eurocity|ec)\b/],
+    ['EuroNight', /\b(?:euro\s*night|euronight|en)\b/],
+    ['Railjet', /\b(?:railjet|rj)\b/],
+    ['InterRegio', /\binter\s*regio\b|\bir\b/],
+    ['InterCity', /\b(?:inter\s*city|intercity|ic)\b/],
+    ['InterPici', /\b(?:inter\s*pici|ip)\b/],
+    ['Expressz', /\b(?:expressz|expresszvonat|express|ex)\b/],
+    ['Gyors', /\b(?:gyors(?:vonat)?|gy)\b/],
+    ['Személy', /\b(?:szemely(?:vonat)?|sz)\b/],
+    ['Sebes', /\b(?:sebes(?:vonat)?|s)\b/],
+    ['VIP', /\bvip\b/],
+  ];
+  return services.find(([, pattern]) => pattern.test(searchable))?.[0] ?? null;
+}
+
 export function includeSelectedVehicle(vehicles, selectedVehicle) {
   if (!selectedVehicle || vehicles.some((vehicle) => vehicle.id === selectedVehicle.id)) {
     return vehicles;
