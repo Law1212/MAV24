@@ -21,7 +21,8 @@ const copy = {
     about: 'About this project',
     searchLabel: 'Search trains',
     searchPlaceholder: 'Train, route or destination',
-    noSearchResults: 'No scheduled examples match that search.',
+    noSearchResults: 'No live trains match that search.',
+    liveSearchResult: 'LIVE',
     mapLabel: 'LIVE TRAIN POSITIONS',
     feedLoading: 'Connecting to the MÁV live feed…',
     feedUnavailable: 'Live train positions are unavailable. Check the server configuration.',
@@ -187,7 +188,8 @@ const copy = {
     about: 'A projektről',
     searchLabel: 'Vonatok keresése',
     searchPlaceholder: 'Vonat, útvonal vagy célállomás',
-    noSearchResults: 'Nincs ilyen menetrendi minta.',
+    noSearchResults: 'Nincs ilyen élő vonat.',
+    liveSearchResult: 'ÉLŐ',
     mapLabel: 'ÉLŐ VONATPOZÍCIÓK',
     feedLoading: 'Kapcsolódás a MÁV élő adatfolyamához…',
     feedUnavailable: 'Az élő vonatpozíciók nem érhetők el. Ellenőrizd a szerver beállításait.',
@@ -1018,13 +1020,26 @@ function App() {
     : null;
   const hasSelection = Boolean(selectedTrain || selectedLiveVehicle);
   const mapVehicles = includeSelectedVehicle(liveVehicles, selectedLiveVehicle);
-  const matchingTrains = useMemo(() => {
+  const matchingLiveVehicles = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase();
-    if (!needle) return trains;
-    return trains.filter((train) => (
-      `${train.trainNumber} ${train.name} ${train.from} ${train.to} ${train.stations.join(' ')}`.toLocaleLowerCase().includes(needle)
-    ));
-  }, [language, query]);
+    return liveVehicles.filter((vehicle) => {
+      const trainNumber = `${vehicle.label ?? ''} ${vehicle.routeId ?? ''}`.match(/\d{3,6}/)?.[0];
+      const matchingTrain = trains.find((train) => train.trainNumber.replace(/\D/g, '') === trainNumber);
+      const selectedStops = selectedLiveVehicle?.id === vehicle.id ? liveStops.map((stop) => stop.name) : [];
+      const searchable = [
+        vehicle.label,
+        vehicle.routeId,
+        vehicle.tripId,
+        matchingTrain?.name,
+        matchingTrain?.from,
+        matchingTrain?.to,
+        ...(matchingTrain?.stations ?? []),
+        ...selectedStops,
+      ].filter(Boolean).join(' ').toLocaleLowerCase();
+      return searchable.includes(needle);
+    }).slice(0, 20);
+  }, [liveVehicles, liveStops, query, selectedLiveVehicle?.id]);
+  const firstSearchResult = matchingLiveVehicles[0] ?? null;
   const composition = selectedTrain
     ? findComposition(selectedTrain.trainNumber, selectedDate, compositions)
     : null;
@@ -1567,8 +1582,8 @@ function App() {
                 onChange={(event) => { setQuery(event.target.value); setSearchOpen(true); }}
                 onKeyDown={(event) => {
                   if (event.key === 'Escape') setSearchOpen(false);
-                  if (event.key === 'Enter' && matchingTrains[0]) {
-                    selectTrain(matchingTrains[0].trainNumber);
+                  if (event.key === 'Enter' && firstSearchResult) {
+                    selectLiveVehicle(firstSearchResult);
                     setQuery('');
                     setSearchOpen(false);
                   }
@@ -1577,23 +1592,31 @@ function App() {
             </label>
             {searchOpen && (
               <div className="search-results" id="train-search-results">
-                {matchingTrains.map((train) => (
-                  <button
-                    className="search-result"
-                    key={train.trainNumber}
-                    type="button"
-                    onClick={() => {
-                      selectTrain(train.trainNumber);
-                      setQuery('');
-                      setSearchOpen(false);
-                    }}
-                  >
-                    <strong>{train.trainNumber}</strong>
-                    <span>{train.name}</span>
-                    <small>{train.from} → {train.to}</small>
-                  </button>
-                ))}
-                {matchingTrains.length === 0 && <div className="empty-search">{text.noSearchResults}</div>}
+                {matchingLiveVehicles.map((vehicle) => {
+                  const trainNumber = `${vehicle.label ?? ''} ${vehicle.routeId ?? ''}`.match(/\d{3,6}/)?.[0];
+                  const matchingTrain = trains.find((train) => train.trainNumber.replace(/\D/g, '') === trainNumber);
+                  return (
+                    <button
+                      className="search-result"
+                      key={`live-${vehicle.id}`}
+                      type="button"
+                      onClick={() => {
+                        selectLiveVehicle(vehicle);
+                        setQuery('');
+                        setSearchOpen(false);
+                      }}
+                    >
+                      <strong>{vehicle.label || matchingTrain?.trainNumber || vehicle.routeId}</strong>
+                      <span>{matchingTrain?.name || vehicle.routeId || text.liveSearchResult}</span>
+                      <small>{matchingTrain
+                        ? `${matchingTrain.from} → ${matchingTrain.to}`
+                        : vehicle.routeId || vehicle.tripId || text.liveSearchResult}
+                        {' · '}{text.liveSearchResult}
+                      </small>
+                    </button>
+                  );
+                })}
+                {matchingLiveVehicles.length === 0 && <div className="empty-search">{text.noSearchResults}</div>}
               </div>
             )}
           </div>
