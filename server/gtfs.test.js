@@ -21,7 +21,7 @@ test('decodes positioned vehicles and falls back to the feed timestamp', () => {
       id: 'entity-1',
       vehicle: {
         trip: { tripId: 'trip-1', routeId: 'IC' },
-        position: { latitude: 47.5, longitude: 19.1 },
+        position: { latitude: 47.5, longitude: 19.1, bearing: 135 },
         currentStopSequence: 2,
         currentStatus: 2,
         vehicle: { id: 'vehicle-1', label: 'IC 123' },
@@ -39,6 +39,7 @@ test('decodes positioned vehicles and falls back to the feed timestamp', () => {
     routeId: 'IC',
     tripId: 'trip-1',
     latitude: 47.5,
+    bearing: 135,
     currentStopSequence: 2,
     currentStatus: 2,
     reportedAt: result.feedTimestamp,
@@ -55,4 +56,25 @@ test('ignores entities without valid vehicle positions', () => {
   ]);
 
   assert.deepEqual(decodeVehiclePositions(feed).vehicles, []);
+});
+
+test('omits missing or out-of-range position bearings', () => {
+  const feed = encodeFeed([
+    {
+      id: 'missing-bearing',
+      vehicle: { position: { latitude: 47.5, longitude: 19.1 } },
+    },
+    {
+      id: 'invalid-bearing',
+      vehicle: { position: { latitude: 47.5, longitude: 19.1, bearing: 360 } },
+    },
+  ]);
+
+  assert.deepEqual(
+    decodeVehiclePositions(feed).vehicles.map(({ id, bearing }) => ({ id, bearing })),
+    [
+      { id: 'missing-bearing', bearing: null },
+      { id: 'invalid-bearing', bearing: null },
+    ],
+  );
 });

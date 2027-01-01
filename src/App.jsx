@@ -108,6 +108,7 @@ const copy = {
     mobileDataUnavailable: 'Live stop data unavailable; showing the timetable.',
     stopArrival: 'Arrivals',
     stopDeparture: 'Departures',
+    resizeSidebar: 'Resize sidebar',
     scheduledPlatform: 'Scheduled platform',
     livePlatform: 'Live platform',
     backToMap: 'Back',
@@ -275,6 +276,7 @@ const copy = {
     mobileDataUnavailable: 'Az élő adatok nem érhetők el; a menetrend látható.',
     stopArrival: 'Érkezés',
     stopDeparture: 'Indulás',
+    resizeSidebar: 'Oldalsáv átméretezése',
     scheduledPlatform: 'Menetrend szerinti vágány',
     livePlatform: 'Élő vágányadat',
     backToMap: 'Vissza',
@@ -1024,6 +1026,7 @@ function App() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [clockTime, setClockTime] = useState(() => new Date());
   const [liveVehicles, setLiveVehicles] = useState([]);
+  const [liveSidebarWidth, setLiveSidebarWidth] = useState(null);
   const [liveStops, setLiveStops] = useState([]);
   const [liveServiceType, setLiveServiceType] = useState(null);
   const [liveStopsVehicleKey, setLiveStopsVehicleKey] = useState(null);
@@ -1034,6 +1037,7 @@ function App() {
   const [feedStatus, setFeedStatus] = useState('loading');
   const [feedUpdatedAt, setFeedUpdatedAt] = useState(null);
   const detailCardRef = useRef(null);
+  const sidebarResizeRef = useRef(null);
   const lineupTrackRef = useRef(null);
   const hasFeedSnapshotRef = useRef(false);
   const text = copy[language];
@@ -1050,7 +1054,9 @@ function App() {
     ].join(':')
     : null;
   const hasSelection = Boolean(selectedTrain || selectedLiveVehicle);
-  const mapVehicles = includeSelectedVehicle(liveVehicles, selectedLiveVehicle);
+  const mapVehicles = selectedLiveVehicle
+    ? [selectedLiveVehicle]
+    : includeSelectedVehicle(liveVehicles, selectedLiveVehicle);
   const matchingLiveVehicles = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase();
     return liveVehicles.filter((vehicle) => {
@@ -1116,6 +1122,60 @@ function App() {
   function selectLiveVehicle(vehicle) {
     setSelectedTrainNumber(null);
     setSelectedLiveVehicle(vehicle);
+  }
+
+  function startSidebarResize(event) {
+    if (event.button !== 0) return;
+
+    const sidebar = event.currentTarget.parentElement;
+    const workspace = sidebar?.parentElement;
+    if (!sidebar || !workspace) return;
+
+    const sidebarRect = sidebar.getBoundingClientRect();
+    const workspaceRect = workspace.getBoundingClientRect();
+    const leftInset = sidebarRect.left - workspaceRect.left;
+    const maxWidth = workspaceRect.width - (leftInset * 2);
+    sidebarResizeRef.current = {
+      pointerId: event.pointerId,
+      workspaceLeft: workspaceRect.left,
+      leftInset,
+      minWidth: Math.min(360, maxWidth),
+      maxWidth,
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+    event.preventDefault();
+  }
+
+  function resizeSidebar(event) {
+    const resize = sidebarResizeRef.current;
+    if (!resize || event.pointerId !== resize.pointerId) return;
+
+    const width = event.clientX - resize.workspaceLeft - resize.leftInset;
+    setLiveSidebarWidth(Math.min(resize.maxWidth, Math.max(resize.minWidth, width)));
+  }
+
+  function stopSidebarResize() {
+    sidebarResizeRef.current = null;
+  }
+
+  function resizeSidebarWithKeyboard(event) {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+
+    const sidebar = event.currentTarget.parentElement;
+    const workspace = sidebar?.parentElement;
+    if (!sidebar || !workspace) return;
+
+    const sidebarRect = sidebar.getBoundingClientRect();
+    const workspaceRect = workspace.getBoundingClientRect();
+    const leftInset = sidebarRect.left - workspaceRect.left;
+    const maxWidth = workspaceRect.width - (leftInset * 2);
+    const minWidth = Math.min(360, maxWidth);
+    const currentWidth = liveSidebarWidth ?? sidebarRect.width;
+    const step = event.shiftKey ? 50 : 20;
+    const direction = event.key === 'ArrowRight' ? 1 : -1;
+
+    event.preventDefault();
+    setLiveSidebarWidth(Math.min(maxWidth, Math.max(minWidth, currentWidth + (step * direction))));
   }
 
   function scrollLineup(direction) {
@@ -1396,7 +1456,29 @@ function App() {
 
       <section className={`workspace${hasSelection ? ' has-selection' : ''}${selectedLiveVehicle ? ' live-selection' : ''}`}>
         {hasSelection && (
-        <aside className={`train-sidebar${selectedLiveVehicle ? ' is-live' : ''}`}>
+        <aside
+          className={`train-sidebar${selectedLiveVehicle ? ' is-live' : ''}`}
+          style={{
+            '--live-sidebar-width': liveSidebarWidth === null ? undefined : `${liveSidebarWidth}px`,
+          }}
+        >
+          {selectedLiveVehicle && (
+            <button
+              className="sidebar-resize-handle"
+              type="button"
+              role="separator"
+              aria-orientation="vertical"
+              aria-label={text.resizeSidebar}
+              aria-valuemin={360}
+              aria-valuemax={Math.max(360, window.innerWidth - 28)}
+              aria-valuenow={Math.round(liveSidebarWidth ?? 360)}
+              onPointerDown={startSidebarResize}
+              onPointerMove={resizeSidebar}
+              onPointerUp={stopSidebarResize}
+              onPointerCancel={stopSidebarResize}
+              onKeyDown={resizeSidebarWithKeyboard}
+            />
+          )}
           {selectedLiveVehicle ? (
             <LiveTrainPanel
               vehicle={selectedLiveVehicle}
@@ -1576,7 +1658,6 @@ function App() {
             )}
           </article>
           )}
-
         </aside>
         )}
 

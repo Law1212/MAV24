@@ -48,6 +48,12 @@ export function decodeVehiclePositions(bytes) {
       tripId: trip?.tripId || null,
       latitude,
       longitude,
+      bearing: Object.hasOwn(position, 'bearing')
+        && Number.isFinite(position.bearing)
+        && position.bearing >= 0
+        && position.bearing < 360
+        ? position.bearing
+        : null,
       currentStopSequence: Number.isInteger(vehiclePosition.currentStopSequence)
         ? vehiclePosition.currentStopSequence
         : null,

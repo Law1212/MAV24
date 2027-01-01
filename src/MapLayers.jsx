@@ -10,6 +10,12 @@ setWorkerUrl(maplibreWorkerUrl);
 
 const MAP_STYLE_URL = 'https://tiles.openfreemap.org/styles/bright';
 
+function ensureMapPane(map, name, zIndex) {
+  const pane = map.getPane(name) ?? map.createPane(name);
+  pane.style.zIndex = String(zIndex);
+  return name;
+}
+
 export function VectorMapLayer() {
   const map = useMap();
 
@@ -90,8 +96,10 @@ export function SelectedRouteOverlay({ stops, currentStopSequence, focusKey }) {
   useEffect(() => {
     if (coordinates.length < 2) return undefined;
 
+    const pane = ensureMapPane(map, 'trainRoutePane', 450);
     const routeLayer = L.layerGroup();
     L.polyline(coordinates.map(({ coordinate }) => coordinate), {
+      pane,
       color: '#315f9d',
       weight: 4,
       opacity: 0.9,
@@ -101,6 +109,7 @@ export function SelectedRouteOverlay({ stops, currentStopSequence, focusKey }) {
     }).addTo(routeLayer);
     for (const { coordinate, isCurrent } of coordinates) {
       L.circleMarker(coordinate, {
+        pane,
         radius: isCurrent ? 8 : 5,
         color: '#3158a7',
         weight: isCurrent ? 3 : 2,
@@ -119,17 +128,19 @@ export function SelectedRouteOverlay({ stops, currentStopSequence, focusKey }) {
 export function AnimatedTrainMarker({ vehicle, selected, onSelect }) {
   const map = useMap();
   const markerRef = useRef(null);
+  const directionMarkerRef = useRef(null);
   const onSelectRef = useRef(onSelect);
   onSelectRef.current = onSelect;
 
   useEffect(() => {
+    const pane = ensureMapPane(map, 'trainMarkerPane', 650);
     const marker = L.circleMarker([vehicle.latitude, vehicle.longitude], {
+      pane,
       radius: 7,
-      color: selected ? '#3158a7' : '#24282a',
+      color: '#2f7439',
       weight: selected ? 3 : 2,
-      fillColor: selected ? '#5bc96d' : '#ffcc32',
-      fillOpacity: vehicle.positionStale ? 0.5 : 1,
-      dashArray: vehicle.positionStale ? '3 3' : undefined,
+      fillColor: '#54b962',
+      fillOpacity: 1,
     });
     const handleClick = () => onSelectRef.current();
     marker.on('click', handleClick);
@@ -139,6 +150,8 @@ export function AnimatedTrainMarker({ vehicle, selected, onSelect }) {
     return () => {
       marker.off('click', handleClick);
       marker.remove();
+      directionMarkerRef.current?.remove();
+      directionMarkerRef.current = null;
       markerRef.current = null;
     };
   }, [map, vehicle.id]);
@@ -148,12 +161,41 @@ export function AnimatedTrainMarker({ vehicle, selected, onSelect }) {
     if (!marker) return undefined;
 
     marker.setStyle({
-      color: selected ? '#3158a7' : '#24282a',
+      color: '#2f7439',
       weight: selected ? 3 : 2,
-      fillColor: selected ? '#5bc96d' : '#ffcc32',
-      fillOpacity: vehicle.positionStale ? 0.5 : 1,
-      dashArray: vehicle.positionStale ? '3 3' : undefined,
+      fillColor: '#54b962',
+      fillOpacity: 1,
+      dashArray: undefined,
     });
+    const hasBearing = Number.isFinite(vehicle.bearing)
+      && vehicle.bearing >= 0
+      && vehicle.bearing < 360;
+    let directionMarker = directionMarkerRef.current;
+    if (hasBearing && !directionMarker) {
+      const directionPane = ensureMapPane(map, 'trainDirectionPane', 660);
+      directionMarker = L.marker(marker.getLatLng(), {
+        pane: directionPane,
+        icon: L.divIcon({
+          className: 'train-direction-marker',
+          html: '<svg class="train-direction-cue" viewBox="0 0 22 22" aria-hidden="true"><path class="train-direction-fill" d="M16 7.5 21 11 16 14.5Z"/><path class="train-direction-outline" d="M17.5 7.5 21 11 17.5 14.5"/></svg>',
+          iconSize: [22, 22],
+          iconAnchor: [11, 11],
+        }),
+        interactive: false,
+        keyboard: false,
+      }).addTo(map);
+      directionMarkerRef.current = directionMarker;
+    }
+    if (directionMarker && hasBearing) {
+      directionMarker.setLatLng(marker.getLatLng());
+      directionMarker.setOpacity(1);
+      const directionElement = directionMarker.getElement();
+      directionElement?.style.setProperty('--train-bearing', `${vehicle.bearing}deg`);
+    } else if (directionMarker) {
+      directionMarker.remove();
+      directionMarkerRef.current = null;
+    }
+
     const start = marker.getLatLng();
     const target = L.latLng(vehicle.latitude, vehicle.longitude);
     if (start.equals(target)) return undefined;
@@ -168,12 +210,13 @@ export function AnimatedTrainMarker({ vehicle, selected, onSelect }) {
         start.lat + ((target.lat - start.lat) * eased),
         start.lng + ((target.lng - start.lng) * eased),
       ]);
+      directionMarkerRef.current?.setLatLng(marker.getLatLng());
       if (progress < 1) frameId = requestAnimationFrame(animate);
     };
 
     frameId = requestAnimationFrame(animate);
     return () => cancelAnimationFrame(frameId);
-  }, [selected, vehicle.latitude, vehicle.longitude, vehicle.positionStale]);
+  }, [map, selected, vehicle.bearing, vehicle.latitude, vehicle.longitude]);
 
   return null;
 }
