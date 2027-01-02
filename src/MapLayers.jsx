@@ -9,6 +9,23 @@ import { prepareMapStyle } from './mapStyle.js';
 setWorkerUrl(maplibreWorkerUrl);
 
 const MAP_STYLE_URL = 'https://tiles.openfreemap.org/styles/bright';
+const canvasRenderersByMap = new WeakMap();
+const TRAIN_SOURCE_ID = 'mav24-live-trains';
+const TRAIN_CIRCLE_LAYER_ID = 'mav24-live-train-circles';
+const TRAIN_DIRECTION_LAYER_ID = 'mav24-live-train-directions';
+const TRAIN_DIRECTION_IMAGE_ID = 'mav24-live-train-direction';
+
+// Keep Leaflet circles on MapLibre's fractional-pixel camera instead of rounding them.
+const SubpixelCircleMarker = L.CircleMarker.extend({
+  _project() {
+    const map = this._map;
+    const containerPoint = map.project(this._latlng)
+      .subtract(map.project(map.getCenter()))
+      .add(map.getSize().divideBy(2));
+    this._point = map.containerPointToLayerPoint(containerPoint);
+    this._updateBounds();
+  },
+});
 
 function ensureMapPane(map, name, zIndex) {
   const pane = map.getPane(name) ?? map.createPane(name);
@@ -16,12 +33,316 @@ function ensureMapPane(map, name, zIndex) {
   return name;
 }
 
-export function VectorMapLayer() {
+function getPaddedCanvasRenderer(map, pane) {
+  let renderers = canvasRenderersByMap.get(map);
+  if (!renderers) {
+    renderers = new Map();
+    canvasRenderersByMap.set(map, renderers);
+  }
+
+  let renderer = renderers.get(pane);
+  if (!renderer) {
+    renderer = L.canvas({ pane, padding: 0.35 });
+    renderer.addTo(map);
+    renderers.set(pane, renderer);
+  }
+  return renderer;
+}
+
+function createTrainDirectionImage() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 22;
+  canvas.height = 22;
+  const context = canvas.getContext('2d');
+  if (!context) throw new Error('Unable to create the train direction marker image.');
+
+  context.beginPath();
+  context.moveTo(16, 7.5);
+  context.lineTo(21, 11);
+  context.lineTo(16, 14.5);
+  context.closePath();
+  context.fillStyle = '#54b962';
+  context.fill();
+
+  context.beginPath();
+  context.moveTo(17.5, 7.5);
+  context.lineTo(21, 11);
+  context.lineTo(17.5, 14.5);
+  context.strokeStyle = '#2f7439';
+  context.lineWidth = 1.8;
+  context.lineCap = 'round';
+  context.lineJoin = 'round';
+  context.stroke();
+  return context.getImageData(0, 0, canvas.width, canvas.height);
+}
+
+function advanceTrainPosition(marker, now) {
+  if (marker.startedAt === null) return false;
+  const progress = Math.min((now - marker.startedAt) / 1000, 1);
+  const eased = 1 - ((1 - progress) ** 3);
+  marker.latitude = marker.startLatitude + ((marker.targetLatitude - marker.startLatitude) * eased);
+  marker.longitude = marker.startLongitude + ((marker.targetLongitude - marker.startLongitude) * eased);
+  if (progress === 1) marker.startedAt = null;
+  return marker.startedAt !== null;
+}
+
+export function SmoothWheelZoom() {
   const map = useMap();
 
   useEffect(() => {
+    function updateWheelStrength() {
+      const minZoom = map.getMinZoom();
+      const maxZoom = map.getMaxZoom();
+      const zoomRange = maxZoom - minZoom;
+      const zoomProgress = Number.isFinite(zoomRange) && zoomRange > 0
+        ? Math.max(0, Math.min(1, (map.getZoom() - minZoom) / zoomRange))
+        : 0;
+      const wheelNormalization = (L.Browser.mac ? 3 : 2) * window.devicePixelRatio;
+      const wheelScale = 6 / wheelNormalization;
+      map.options.wheelPxPerZoomLevel = (24 + (26 * zoomProgress)) * wheelScale;
+    }
+
+    let targetZoom = map.getZoom();
+    let wheelDelta = 0;
+    let wheelPoint = map.getSize().divideBy(2);
+    let frameId = null;
+    let lastFrameTime = null;
+
+    function animateZoom(now) {
+      frameId = null;
+      if (wheelDelta !== 0) {
+        const scale = map.options.wheelPxPerZoomLevel * 4;
+        const scaledDelta = wheelDelta / scale;
+        const zoomDelta = 4 * Math.log(2 / (1 + Math.exp(-Math.abs(scaledDelta)))) / Math.LN2;
+        const direction = Math.sign(wheelDelta);
+        targetZoom = Math.max(
+          map.getMinZoom(),
+          Math.min(map.getMaxZoom(), targetZoom + (direction * zoomDelta)),
+        );
+        wheelDelta = 0;
+      }
+
+      const currentZoom = map.getZoom();
+      const difference = targetZoom - currentZoom;
+      const elapsed = lastFrameTime === null ? 16.67 : Math.min(now - lastFrameTime, 50);
+      lastFrameTime = now;
+      if (Math.abs(difference) <= 0.001) {
+        if (difference !== 0) {
+          map.setZoomAround(wheelPoint, targetZoom, { animate: false });
+        }
+        lastFrameTime = null;
+        return;
+      }
+
+      const nextZoom = currentZoom + (difference * (1 - Math.exp(-elapsed / 45)));
+      map.setZoomAround(wheelPoint, nextZoom, { animate: false });
+      frameId = requestAnimationFrame(animateZoom);
+    }
+
+    function handleWheel(event) {
+      const delta = L.DomEvent.getWheelDelta(event);
+      if (!delta) return;
+
+      L.DomEvent.stop(event);
+      if (frameId === null) {
+        targetZoom = map.getZoom();
+        lastFrameTime = null;
+      }
+      wheelDelta += delta;
+      wheelPoint = map.mouseEventToContainerPoint(event);
+      if (frameId === null) {
+        frameId = requestAnimationFrame(animateZoom);
+      }
+    }
+
+    updateWheelStrength();
+    map.on('zoom', updateWheelStrength);
+    map.getContainer().addEventListener('wheel', handleWheel, { passive: false });
+    return () => {
+      map.off('zoom', updateWheelStrength);
+      map.getContainer().removeEventListener('wheel', handleWheel);
+      if (frameId !== null) cancelAnimationFrame(frameId);
+    };
+  }, [map]);
+
+  return null;
+}
+
+export function VectorMapLayer({ vehicles = [], selectedVehicleId = null, onSelect }) {
+  const map = useMap();
+  const trainDataRef = useRef({ vehicles, selectedVehicleId, onSelect });
+  const syncVehiclesRef = useRef(null);
+  trainDataRef.current = { vehicles, selectedVehicleId, onSelect };
+
+  useEffect(() => {
+    syncVehiclesRef.current?.();
+  }, [selectedVehicleId, vehicles]);
+
+  useEffect(() => {
     const controller = new AbortController();
+    const trainMarkers = new Map();
+    const state = {
+      disposed: false,
+      source: null,
+      latestCollection: { type: 'FeatureCollection', features: [] },
+      updateInFlight: false,
+      sourceDirty: false,
+      animationFrame: null,
+      currentVehicles: new Map(),
+    };
     let layer;
+    let maplibreMap;
+
+    function publishTrainMarkers() {
+      const source = state.source;
+      if (!source || state.disposed) return;
+      if (state.updateInFlight) {
+        state.sourceDirty = true;
+        return;
+      }
+
+      state.updateInFlight = true;
+      state.sourceDirty = false;
+      void source.setData(state.latestCollection).then(() => {
+        state.updateInFlight = false;
+        if (state.sourceDirty && !state.disposed) publishTrainMarkers();
+      }).catch((error) => {
+        state.updateInFlight = false;
+        if (!state.disposed) {
+          console.error('Unable to update live train markers:', error);
+        }
+      });
+    }
+
+    function renderTrainMarkers(now) {
+      let hasMovingMarker = false;
+      const features = [];
+      for (const [id, marker] of trainMarkers) {
+        hasMovingMarker = advanceTrainPosition(marker, now) || hasMovingMarker;
+        const properties = {
+          vehicleId: id,
+          selected: marker.selected,
+        };
+        if (marker.bearing !== null) properties.bearing = marker.bearing;
+        features.push({
+          type: 'Feature',
+          id,
+          properties,
+          geometry: {
+            type: 'Point',
+            coordinates: [marker.longitude, marker.latitude],
+          },
+        });
+      }
+
+      state.latestCollection = { type: 'FeatureCollection', features };
+      publishTrainMarkers();
+      if (hasMovingMarker && state.animationFrame === null) {
+        state.animationFrame = requestAnimationFrame((frameTime) => {
+          state.animationFrame = null;
+          renderTrainMarkers(frameTime);
+        });
+      }
+    }
+
+    function syncVehicles() {
+      if (state.disposed) return;
+      const now = performance.now();
+      const latestVehicles = trainDataRef.current.vehicles;
+      const selectedId = trainDataRef.current.selectedVehicleId;
+      const activeIds = new Set();
+      const currentVehicles = new Map();
+
+      for (const vehicle of latestVehicles) {
+        if (!Number.isFinite(vehicle.latitude) || !Number.isFinite(vehicle.longitude)) continue;
+        const id = String(vehicle.id);
+        activeIds.add(id);
+        currentVehicles.set(id, vehicle);
+        let marker = trainMarkers.get(id);
+        if (!marker) {
+          marker = {
+            latitude: vehicle.latitude,
+            longitude: vehicle.longitude,
+            startLatitude: vehicle.latitude,
+            startLongitude: vehicle.longitude,
+            targetLatitude: vehicle.latitude,
+            targetLongitude: vehicle.longitude,
+            startedAt: null,
+            bearing: null,
+            selected: false,
+          };
+          trainMarkers.set(id, marker);
+        } else {
+          advanceTrainPosition(marker, now);
+          if (marker.targetLatitude !== vehicle.latitude || marker.targetLongitude !== vehicle.longitude) {
+            marker.startLatitude = marker.latitude;
+            marker.startLongitude = marker.longitude;
+            marker.targetLatitude = vehicle.latitude;
+            marker.targetLongitude = vehicle.longitude;
+            marker.startedAt = now;
+          }
+        }
+
+        marker.bearing = Number.isFinite(vehicle.bearing)
+          && vehicle.bearing >= 0
+          && vehicle.bearing < 360
+          ? vehicle.bearing
+          : null;
+        marker.selected = id === String(selectedId);
+      }
+
+      for (const id of trainMarkers.keys()) {
+        if (!activeIds.has(id)) trainMarkers.delete(id);
+      }
+      state.currentVehicles = currentVehicles;
+      renderTrainMarkers(now);
+    }
+
+    function addTrainLayers() {
+      if (controller.signal.aborted || state.disposed) return;
+      maplibreMap.addImage(TRAIN_DIRECTION_IMAGE_ID, createTrainDirectionImage());
+      maplibreMap.addSource(TRAIN_SOURCE_ID, {
+        type: 'geojson',
+        data: state.latestCollection,
+      });
+      maplibreMap.addLayer({
+        id: TRAIN_CIRCLE_LAYER_ID,
+        type: 'circle',
+        source: TRAIN_SOURCE_ID,
+        paint: {
+          'circle-radius': 7,
+          'circle-color': '#54b962',
+          'circle-stroke-color': '#2f7439',
+          'circle-stroke-width': ['case', ['boolean', ['get', 'selected'], false], 3, 2],
+          'circle-opacity': 1,
+        },
+      });
+      maplibreMap.addLayer({
+        id: TRAIN_DIRECTION_LAYER_ID,
+        type: 'symbol',
+        source: TRAIN_SOURCE_ID,
+        filter: ['has', 'bearing'],
+        layout: {
+          'icon-image': TRAIN_DIRECTION_IMAGE_ID,
+          'icon-rotate': ['-', ['get', 'bearing'], 90],
+          'icon-rotation-alignment': 'viewport',
+          'icon-allow-overlap': true,
+          'icon-ignore-placement': true,
+        },
+      });
+      state.source = maplibreMap.getSource(TRAIN_SOURCE_ID);
+      renderTrainMarkers(performance.now());
+    }
+
+    function handleMapClick(event) {
+      if (!maplibreMap?.getLayer(TRAIN_CIRCLE_LAYER_ID)) return;
+      const clickPoint = maplibreMap.project([event.latlng.lng, event.latlng.lat]);
+      const [feature] = maplibreMap.queryRenderedFeatures(clickPoint, {
+        layers: [TRAIN_CIRCLE_LAYER_ID],
+      });
+      const vehicle = state.currentVehicles.get(String(feature?.properties?.vehicleId));
+      if (vehicle) trainDataRef.current.onSelect?.(vehicle);
+    }
 
     async function addVectorLayer() {
       try {
@@ -36,12 +357,15 @@ export function VectorMapLayer() {
         layer = maplibreGL({
           style,
           interactive: false,
-          padding: 0,
+          padding: 0.15,
           attributionControl: {
             customAttribution: style.sources.openmaptiles.attribution,
           },
         });
         layer.addTo(map);
+        maplibreMap = layer.getMaplibreMap();
+        maplibreMap.once('load', addTrainLayers);
+        if (maplibreMap.loaded()) addTrainLayers();
       } catch (error) {
         if (error.name !== 'AbortError') {
           console.error('Unable to load the OpenFreeMap vector map:', error);
@@ -49,8 +373,15 @@ export function VectorMapLayer() {
       }
     }
 
+    syncVehiclesRef.current = syncVehicles;
+    map.on('click', handleMapClick);
     addVectorLayer();
     return () => {
+      state.disposed = true;
+      syncVehiclesRef.current = null;
+      map.off('click', handleMapClick);
+      if (maplibreMap) maplibreMap.off('load', addTrainLayers);
+      if (state.animationFrame !== null) cancelAnimationFrame(state.animationFrame);
       controller.abort();
       if (layer && map.hasLayer(layer)) map.removeLayer(layer);
     };
@@ -97,9 +428,11 @@ export function SelectedRouteOverlay({ stops, currentStopSequence, focusKey }) {
     if (coordinates.length < 2) return undefined;
 
     const pane = ensureMapPane(map, 'trainRoutePane', 450);
+    const renderer = getPaddedCanvasRenderer(map, pane);
     const routeLayer = L.layerGroup();
     L.polyline(coordinates.map(({ coordinate }) => coordinate), {
       pane,
+      renderer,
       color: '#315f9d',
       weight: 4,
       opacity: 0.9,
@@ -108,8 +441,9 @@ export function SelectedRouteOverlay({ stops, currentStopSequence, focusKey }) {
       interactive: false,
     }).addTo(routeLayer);
     for (const { coordinate, isCurrent } of coordinates) {
-      L.circleMarker(coordinate, {
+      new SubpixelCircleMarker(coordinate, {
         pane,
+        renderer,
         radius: isCurrent ? 8 : 5,
         color: '#3158a7',
         weight: isCurrent ? 3 : 2,
@@ -121,102 +455,6 @@ export function SelectedRouteOverlay({ stops, currentStopSequence, focusKey }) {
     routeLayer.addTo(map);
     return () => routeLayer.remove();
   }, [coordinates, map]);
-
-  return null;
-}
-
-export function AnimatedTrainMarker({ vehicle, selected, onSelect }) {
-  const map = useMap();
-  const markerRef = useRef(null);
-  const directionMarkerRef = useRef(null);
-  const onSelectRef = useRef(onSelect);
-  onSelectRef.current = onSelect;
-
-  useEffect(() => {
-    const pane = ensureMapPane(map, 'trainMarkerPane', 650);
-    const marker = L.circleMarker([vehicle.latitude, vehicle.longitude], {
-      pane,
-      radius: 7,
-      color: '#2f7439',
-      weight: selected ? 3 : 2,
-      fillColor: '#54b962',
-      fillOpacity: 1,
-    });
-    const handleClick = () => onSelectRef.current();
-    marker.on('click', handleClick);
-    marker.addTo(map);
-    markerRef.current = marker;
-
-    return () => {
-      marker.off('click', handleClick);
-      marker.remove();
-      directionMarkerRef.current?.remove();
-      directionMarkerRef.current = null;
-      markerRef.current = null;
-    };
-  }, [map, vehicle.id]);
-
-  useEffect(() => {
-    const marker = markerRef.current;
-    if (!marker) return undefined;
-
-    marker.setStyle({
-      color: '#2f7439',
-      weight: selected ? 3 : 2,
-      fillColor: '#54b962',
-      fillOpacity: 1,
-      dashArray: undefined,
-    });
-    const hasBearing = Number.isFinite(vehicle.bearing)
-      && vehicle.bearing >= 0
-      && vehicle.bearing < 360;
-    let directionMarker = directionMarkerRef.current;
-    if (hasBearing && !directionMarker) {
-      const directionPane = ensureMapPane(map, 'trainDirectionPane', 660);
-      directionMarker = L.marker(marker.getLatLng(), {
-        pane: directionPane,
-        icon: L.divIcon({
-          className: 'train-direction-marker',
-          html: '<svg class="train-direction-cue" viewBox="0 0 22 22" aria-hidden="true"><path class="train-direction-fill" d="M16 7.5 21 11 16 14.5Z"/><path class="train-direction-outline" d="M17.5 7.5 21 11 17.5 14.5"/></svg>',
-          iconSize: [22, 22],
-          iconAnchor: [11, 11],
-        }),
-        interactive: false,
-        keyboard: false,
-      }).addTo(map);
-      directionMarkerRef.current = directionMarker;
-    }
-    if (directionMarker && hasBearing) {
-      directionMarker.setLatLng(marker.getLatLng());
-      directionMarker.setOpacity(1);
-      const directionElement = directionMarker.getElement();
-      directionElement?.style.setProperty('--train-bearing', `${vehicle.bearing}deg`);
-    } else if (directionMarker) {
-      directionMarker.remove();
-      directionMarkerRef.current = null;
-    }
-
-    const start = marker.getLatLng();
-    const target = L.latLng(vehicle.latitude, vehicle.longitude);
-    if (start.equals(target)) return undefined;
-
-    const startedAt = performance.now();
-    const duration = 1000;
-    let frameId;
-    const animate = (now) => {
-      const progress = Math.min((now - startedAt) / duration, 1);
-      const eased = 1 - ((1 - progress) ** 3);
-      marker.setLatLng([
-        start.lat + ((target.lat - start.lat) * eased),
-        start.lng + ((target.lng - start.lng) * eased),
-      ]);
-      directionMarkerRef.current?.setLatLng(marker.getLatLng());
-      if (progress < 1) frameId = requestAnimationFrame(animate);
-    };
-
-    frameId = requestAnimationFrame(animate);
-    return () => cancelAnimationFrame(frameId);
-  }, [map, selected, vehicle.bearing, vehicle.latitude, vehicle.longitude]);
 
   return null;
 }

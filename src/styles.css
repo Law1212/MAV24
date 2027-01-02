@@ -324,10 +324,6 @@ body, .app-shell { background: #f5f6f2; }
 .train-marker.is-selected .train-window { fill: #fff3bd; }
 .train-marker.is-late:not(.is-selected) { background: #ffce42; color: #493910; }
 .train-marker.is-late:not(.is-selected) .train-window { fill: #fff1ad; }
-.train-direction-marker { border: 0; background: transparent; pointer-events: none; }
-.train-direction-cue { display: block; width: 22px; height: 22px; overflow: visible; transform: rotate(calc(var(--train-bearing) - 90deg)); }
-.train-direction-fill { fill: #54b962; }
-.train-direction-outline { fill: none; stroke: #2f7439; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.8px; }
 
 .workspace {
   position: relative;

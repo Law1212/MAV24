@@ -2,7 +2,11 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { MapContainer, ZoomControl, useMap } from 'react-leaflet';
 import { coachTypes, compositions, trains } from './data.js';
 import { getLiveVehiclePresentation, groupVehiclesByPosition } from './compositionUtils.js';
-import { AnimatedTrainMarker, SelectedRouteOverlay, VectorMapLayer } from './MapLayers.jsx';
+import {
+  SelectedRouteOverlay,
+  SmoothWheelZoom,
+  VectorMapLayer,
+} from './MapLayers.jsx';
 import {
   compareScheduledAndActualTime,
   findComposition,
@@ -32,7 +36,7 @@ const trainServiceIconSources = {
 const copy = {
   en: {
     network: 'Hungary rail network',
-    sampleData: 'SCHEDULED SAMPLE',
+    liveMapLabel: 'LIVE MAP',
     about: 'About this project',
     searchLabel: 'Search trains',
     searchPlaceholder: 'Train, route or destination',
@@ -200,7 +204,7 @@ const copy = {
   },
   hu: {
     network: 'Magyarország vasúti hálózata',
-    sampleData: 'MENETRENDI MINTA',
+    liveMapLabel: 'ÉLŐ TÉRKÉP',
     about: 'A projektről',
     searchLabel: 'Vonatok keresése',
     searchPlaceholder: 'Vonat, útvonal vagy célállomás',
@@ -1436,7 +1440,7 @@ function App() {
           <span className="schedule-dot" />
           <span>{text.network}</span>
           <span className="context-divider" />
-          <span className="demo-label">{text.sampleData}</span>
+          <span className="demo-label">{text.liveMapLabel}</span>
         </div>
         <div className="topbar-actions">
           <div className="language-switch" role="group" aria-label={text.language}>
@@ -1667,29 +1671,26 @@ function App() {
             zoom={8}
             minZoom={6}
             maxZoom={12}
-            scrollWheelZoom
-            wheelPxPerZoomLevel={180}
-            wheelDebounceTime={80}
+            // Keep MapLibre synchronized with the frame-by-frame wheel zoom.
+            zoomAnimation={false}
+            scrollWheelZoom={false}
             zoomDelta={0.25}
-            zoomSnap={0.25}
+            zoomSnap={0}
             zoomControl={false}
           >
             <MapResizeHandler />
-            <VectorMapLayer />
+            <SmoothWheelZoom />
+            <VectorMapLayer
+              vehicles={mapVehicles}
+              selectedVehicleId={selectedLiveVehicle?.id}
+              onSelect={selectLiveVehicle}
+            />
             <ZoomControl position="topleft" zoomInTitle={text.zoomIn} zoomOutTitle={text.zoomOut} />
             <SelectedRouteOverlay
               stops={selectedLiveVehicleKey === liveStopsVehicleKey ? liveStops : []}
               currentStopSequence={selectedLiveVehicle?.currentStopSequence}
               focusKey={selectedLiveVehicleKey === liveStopsVehicleKey ? selectedLiveVehicleKey : null}
             />
-            {mapVehicles.map((vehicle) => (
-              <AnimatedTrainMarker
-                key={vehicle.id}
-                vehicle={vehicle}
-                selected={vehicle.id === selectedLiveVehicle?.id}
-                onSelect={() => selectLiveVehicle(vehicle)}
-              />
-            ))}
           </MapContainer>
           <div className="map-search">
             <label className="search-field">
