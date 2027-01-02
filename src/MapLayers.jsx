@@ -68,7 +68,7 @@ function createTrainDirectionImage() {
   context.moveTo(17.5, 7.5);
   context.lineTo(21, 11);
   context.lineTo(17.5, 14.5);
-  context.strokeStyle = '#2f7439';
+  context.strokeStyle = '#173f73';
   context.lineWidth = 1.8;
   context.lineCap = 'round';
   context.lineJoin = 'round';
@@ -318,7 +318,7 @@ export function VectorMapLayer({
         paint: {
           'circle-radius': 7,
           'circle-color': '#54b962',
-          'circle-stroke-color': '#2f7439',
+          'circle-stroke-color': '#173f73',
           'circle-stroke-width': ['case', ['boolean', ['get', 'selected'], false], 3, 2],
           'circle-opacity': 1,
         },
