@@ -1876,11 +1876,7 @@ function App() {
     <main className="app-shell">
       <header className="topbar">
         <a className="brand" href="#" aria-label="MÁV24 home">
-          <span className="brand-mark" aria-hidden="true">
-            <svg viewBox="0 0 28 28"><path d="M8 5h12a3 3 0 0 1 3 3v10a4 4 0 0 1-4 4h-1l2 2h-3l-2-2h-2l-2 2H8l2-2H9a4 4 0 0 1-4-4V8a3 3 0 0 1 3-3Z"/><path d="M8 9h12v6H8z" className="brand-window"/><path d="M8 18h12" className="brand-detail"/></svg>
-          </span>
-          <span>MÁV24</span>
-          <span className="brand-swatches" aria-hidden="true"><i /><i /><i /></span>
+          <img className="brand-logo" src="/assets/readme/mav24.png" alt="" />
         </a>
         <div className="topbar-context">
           <span className="schedule-dot" />

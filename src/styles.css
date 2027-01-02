@@ -24,13 +24,9 @@ button { color: inherit; }
   height: 54px; padding: 0 22px; display: flex; align-items: center; justify-content: space-between;
   background: #17191b; border-bottom: 1px solid #303436; z-index: 1001; color: #e7e9e9;
 }
-.brand { display: inline-flex; gap: 9px; align-items: center; color: #f3f4f4; text-decoration: none; font: 800 18px Manrope, sans-serif; letter-spacing: -1px; }
-.brand-mark { width: 23px; height: 23px; background: #ffca31; border-radius: 50%; position: relative; transform: none; }
-.brand-mark::before, .brand-mark::after, .brand-mark span { content: ''; position: absolute; background: #202426; border-radius: 2px; }
-.brand-mark::before { width: 3px; height: 13px; left: 6px; top: 5px; transform: rotate(8deg); }
-.brand-mark::after { width: 3px; height: 13px; right: 6px; top: 5px; transform: rotate(8deg); }
-.brand-mark span { height: 3px; width: 12px; top: 10px; left: 6px; }
-.brand-period, .heading-period { color: #ffca31; }
+.brand { display: inline-flex; flex: 0 0 auto; align-items: center; text-decoration: none; }
+.brand-logo { display: block; width: 122px; height: auto; }
+.heading-period { color: #ffca31; }
 .topbar-context { display: flex; gap: 9px; align-items: center; color: #a7adaf; font-size: 11px; }
 .live-dot, .train-card-status i, .running-status i { width: 7px; height: 7px; border-radius: 50%; display: inline-block; background: #89b770; }
 .context-divider { width: 1px; height: 15px; background: #3a4042; margin: 0 5px; }
@@ -239,10 +235,6 @@ body, .app-shell { background: #f5f6f2; }
 .topbar {
   height: 70px; padding: 0 34px; background: #fff; border-bottom-color: #e8ebe6; color: #233437;
 }
-.brand { color: #233437; font-size: 20px; letter-spacing: -1.2px; }
-.brand-mark { background: #468272; border-radius: 7px; transform: rotate(-8deg); }
-.brand-mark::before, .brand-mark::after, .brand-mark span { background: #fff; }
-.brand-period { color: #d29d5b; }
 .topbar-context { color: #6b7976; font-size: 12px; }
 .context-divider { background: #e3e7e2; }
 .demo-label { color: #a27b4f; background: #f8f2e9; }
@@ -311,19 +303,6 @@ body, .app-shell { background: #f5f6f2; }
   .topbar-actions { gap: 6px; }
   .about-button { padding: 7px; font-size: 10px; }
 }
-.brand-mark {
-  display: grid; place-items: center; width: 27px; height: 27px; border-radius: 6px;
-  background: #3158a7; transform: none;
-}
-.brand-mark::before, .brand-mark::after, .brand-mark span { display: none; }
-.brand-mark svg { width: 21px; height: 21px; fill: #fff; }
-.brand-mark .brand-window { fill: #3158a7; }
-.brand-mark .brand-detail { fill: none; stroke: #fff; stroke-width: 1.4; }
-.brand-swatches { display: inline-flex; gap: 3px; margin-left: 1px; }
-.brand-swatches i { width: 8px; height: 12px; border-radius: 2px; background: #4a6ec7; }
-.brand-swatches i:nth-child(2) { background: #f0c84b; }
-.brand-swatches i:nth-child(3) { background: #54b962; }
-
 .train-sidebar { background: #20262c; border-right-color: #3a434c; }
 .eyebrow, .list-caption { color: #aab4bd; }
 .count-pill { color: #a9c1ff; background: #293e66; }
@@ -483,7 +462,6 @@ body, .app-shell { background: #f5f6f2; }
   .map-zoom-note { top: 48px; bottom: auto; left: 11px; }
 }
 
-.brand-mark { width: 27px; height: 27px; }
 .map-search {
   position: absolute;
   z-index: 700;
