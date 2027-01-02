@@ -1,5 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { MapContainer, ZoomControl, useMap } from 'react-leaflet';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { MapContainer, Popup, ZoomControl, useMap } from 'react-leaflet';
 import { coachTypes, compositions, trains } from './data.js';
 import { getLiveVehiclePresentation, groupVehiclesByPosition } from './compositionUtils.js';
 import {
@@ -32,6 +39,7 @@ const trainServiceIconSources = {
   Sebes: '/assets/trainIcons/Sebes.png',
   VIP: '/assets/trainIcons/VIP.png',
 };
+const hoverInfoCache = new Map();
 
 const copy = {
   en: {
@@ -133,6 +141,24 @@ const copy = {
     vehicleTrip: 'Trip',
     positionReported: 'Position reported',
     positionTimeUnavailable: 'Report time unavailable',
+    hoverNextStop: 'Next stop',
+    hoverVehicleId: 'Vehicle ID',
+    hoverVehicleType: 'Vehicle type',
+    hoverSpeed: 'Speed',
+    hoverRouteUnavailable: 'Route details are unavailable.',
+    hoverDetailsUnavailable: 'Some live details are unavailable.',
+    hoverDelay: (minutes) => (
+      minutes > 0
+        ? `+${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`
+        : minutes < 0
+          ? `${Math.abs(minutes)} ${Math.abs(minutes) === 1 ? 'minute' : 'minutes'} early`
+          : 'On time'
+    ),
+    serviceOperatedBy: 'Service operated by',
+    serviceOperator: 'MÁV Személyszállítási Zrt.',
+    secondsAgo: (seconds) => `${seconds} seconds ago`,
+    minutesAgo: (minutes) => `${minutes} minutes ago`,
+    hoursAgo: (hours) => `${hours} hours ago`,
     mapAria: 'Train map',
     zoomIn: 'Zoom in',
     zoomOut: 'Zoom out',
@@ -301,6 +327,24 @@ const copy = {
     vehicleTrip: 'Járat',
     positionReported: 'Pozíció ideje',
     positionTimeUnavailable: 'A jelentés ideje nem érhető el',
+    hoverNextStop: 'Következő megálló',
+    hoverVehicleId: 'Járműazonosító',
+    hoverVehicleType: 'Járműtípus',
+    hoverSpeed: 'Sebesség',
+    hoverRouteUnavailable: 'Az útvonaladatok nem érhetők el.',
+    hoverDetailsUnavailable: 'Néhány élő adat nem érhető el.',
+    hoverDelay: (minutes) => (
+      minutes > 0
+        ? `+${minutes} perc késés`
+        : minutes < 0
+          ? `${Math.abs(minutes)} perc korábban`
+          : 'Menetrend szerint'
+    ),
+    serviceOperatedBy: 'Üzemeltető:',
+    serviceOperator: 'MÁV Személyszállítási Zrt.',
+    secondsAgo: (seconds) => `${seconds} másodperce`,
+    minutesAgo: (minutes) => `${minutes} perce`,
+    hoursAgo: (hours) => `${hours} órája`,
     mapAria: 'Vonattérkép',
     zoomIn: 'Nagyítás',
     zoomOut: 'Kicsinyítés',
@@ -706,6 +750,297 @@ function getLiveVehicleTitle(vehicle, presentation, text) {
   ].filter(Boolean).join(' ') || text.liveNamePlaceholder;
 }
 
+function getHoverTrainNumber(vehicle) {
+  return `${vehicle.routeId ?? ''} ${vehicle.label ?? ''}`.match(/\b\d{1,6}\b/)?.[0] ?? null;
+}
+
+function getCachedHoverData(key, url, cacheDuration) {
+  const cached = hoverInfoCache.get(key);
+  if (cached && cached.expiresAt > Date.now()) return cached.promise;
+
+  const entry = { expiresAt: Date.now() + cacheDuration, promise: null };
+  entry.promise = fetch(url).then(async (response) => {
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.error ?? `Hover lookup failed with HTTP ${response.status}.`);
+    return payload;
+  });
+  hoverInfoCache.set(key, entry);
+  if (hoverInfoCache.size > 128) {
+    hoverInfoCache.delete(hoverInfoCache.keys().next().value);
+  }
+  entry.promise.catch(() => {
+    if (hoverInfoCache.get(key) === entry) hoverInfoCache.delete(key);
+  });
+  return entry.promise;
+}
+
+function getHoverDelay(stops, vehicle) {
+  if (stops.length === 0) return null;
+  const progress = getStopProgress(
+    stops,
+    vehicle.currentStopSequence,
+    vehicle.currentStatus,
+    vehicle.latitude,
+    vehicle.longitude,
+  );
+  const nextIndex = progress?.statuses.indexOf('next') ?? -1;
+  const previousStops = stops.slice(0, nextIndex >= 0 ? nextIndex + 1 : stops.length).reverse();
+  const candidates = [
+    ...(nextIndex >= 0 ? [stops[nextIndex]] : []),
+    ...previousStops,
+  ];
+
+  for (const stop of candidates) {
+    const arrivalDelay = compareScheduledAndActualTime(stop.arrivalTime, stop.actualArrivalTime);
+    if (arrivalDelay !== null) return arrivalDelay;
+    const departureDelay = compareScheduledAndActualTime(stop.departureTime, stop.actualDepartureTime);
+    if (departureDelay !== null) return departureDelay;
+  }
+  return null;
+}
+
+function getHoverLocomotive(composition, text) {
+  const vehicles = (composition?.trains ?? [])
+    .flatMap((train) => train.formations ?? [])
+    .flatMap((formation) => formation.vehicles ?? []);
+  const locomotive = vehicles.find((vehicle) => getLiveVehiclePresentation(vehicle).kind === 'locomotive');
+  if (!locomotive) return null;
+  return getLiveVehicleTitle(locomotive, getLiveVehiclePresentation(locomotive), text);
+}
+
+function LivePositionAge({ timestamp, text }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const intervalId = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(intervalId);
+  }, []);
+
+  const reportedAt = timestamp ? Date.parse(timestamp) : Number.NaN;
+  if (!Number.isFinite(reportedAt)) return <>{text.positionTimeUnavailable}</>;
+  const ageSeconds = Math.max(0, Math.floor((now - reportedAt) / 1000));
+  if (ageSeconds < 60) return <>{text.secondsAgo(ageSeconds)}</>;
+  if (ageSeconds < 3600) return <>{text.minutesAgo(Math.floor(ageSeconds / 60))}</>;
+  return <>{text.hoursAgo(Math.floor(ageSeconds / 3600))}</>;
+}
+
+function getHoverPopupLayout(map, position) {
+  const point = map.latLngToContainerPoint([position.latitude, position.longitude]);
+  const size = map.getSize();
+  const cardWidth = window.matchMedia('(max-width: 760px)').matches ? 280 : 320;
+  const cardHeight = 320;
+  const padding = 16;
+  const canCenterHorizontally = (
+    point.x >= cardWidth / 2 + padding
+    && size.x - point.x >= cardWidth / 2 + padding
+  );
+  const fitsAbove = point.y >= cardHeight + padding + 18;
+  const fitsBelow = size.y - point.y >= cardHeight + padding * 2;
+  const fitsRight = size.x - point.x >= cardWidth + padding * 2;
+  const fitsLeft = point.x >= cardWidth + padding * 2;
+
+  let placement = 'top';
+  if (!fitsAbove && fitsBelow) {
+    placement = 'bottom';
+  } else if (!fitsBelow && fitsAbove) {
+    placement = 'top';
+  } else if (fitsAbove && canCenterHorizontally) {
+    placement = 'top';
+  } else if (!canCenterHorizontally && fitsRight) {
+    placement = 'right';
+  } else if (!canCenterHorizontally && fitsLeft) {
+    placement = 'left';
+  } else if (fitsBelow) {
+    placement = 'bottom';
+  } else if (fitsAbove) {
+    placement = 'top';
+  } else if (size.x - point.x >= point.x) {
+    placement = 'right';
+  } else {
+    placement = 'left';
+  }
+
+  const maxLeft = Math.max(padding, size.x - cardWidth - padding);
+  const desiredLeft = Math.min(
+    Math.max(point.x - (cardWidth / 2), padding),
+    maxLeft,
+  );
+  const baseTop = point.y - cardHeight - 7;
+  let xOffset = desiredLeft - (point.x - (cardWidth / 2));
+  let yOffset = -8;
+  let arrowX = Math.min(
+    Math.max(point.x - desiredLeft, 12),
+    cardWidth - 12,
+  );
+  let arrowY = cardHeight / 2;
+
+  if (placement === 'bottom') {
+    yOffset = cardHeight + 25;
+  } else if (placement === 'right' || placement === 'left') {
+    const desiredTop = Math.min(
+      Math.max(point.y - (cardHeight / 2), padding),
+      Math.max(padding, size.y - cardHeight - padding),
+    );
+    const desiredSideLeft = placement === 'right'
+      ? point.x + padding
+      : point.x - cardWidth - padding;
+    xOffset = desiredSideLeft - (point.x - (cardWidth / 2));
+    yOffset = desiredTop - baseTop;
+    arrowY = Math.min(Math.max(point.y - desiredTop, 12), cardHeight - 12);
+  } else if (xOffset !== 0) {
+    yOffset = -11;
+  }
+
+  return { placement, xOffset, yOffset, arrowX, arrowY };
+}
+
+function LiveTrainHoverPopup({ vehicle, position, details, detailsKey, text }) {
+  const map = useMap();
+  const [layout, setLayout] = useState({
+    placement: 'top',
+    xOffset: 0,
+    yOffset: -8,
+    arrowX: 160,
+    arrowY: 160,
+  });
+  const cardRef = useRef(null);
+  const layoutRef = useRef(layout);
+  layoutRef.current = layout;
+  const setCardElement = useCallback((element) => {
+    cardRef.current = element;
+    const popupElement = element?.closest('.leaflet-popup');
+    if (popupElement) {
+      popupElement.style.translate = `${layoutRef.current.xOffset}px ${layoutRef.current.yOffset}px`;
+    }
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!vehicle || !position) return undefined;
+    const updateLayout = () => {
+      const nextLayout = getHoverPopupLayout(map, position);
+      setLayout((current) => (
+        current.placement === nextLayout.placement
+        && current.xOffset === nextLayout.xOffset
+        && current.yOffset === nextLayout.yOffset
+        && current.arrowX === nextLayout.arrowX
+        && current.arrowY === nextLayout.arrowY
+          ? current
+          : nextLayout
+      ));
+    };
+    updateLayout();
+    map.on('move zoom resize', updateLayout);
+    return () => map.off('move zoom resize', updateLayout);
+  }, [map, position?.latitude, position?.longitude, vehicle?.id]);
+
+  useLayoutEffect(() => {
+    setCardElement(cardRef.current);
+  }, [layout, setCardElement]);
+
+  if (!vehicle || !position) return null;
+  const currentDetails = details?.key === detailsKey ? details : null;
+  const stops = currentDetails?.stations?.stops ?? [];
+  const progress = getStopProgress(
+    stops,
+    vehicle.currentStopSequence,
+    vehicle.currentStatus,
+    vehicle.latitude,
+    vehicle.longitude,
+  );
+  const nextStopIndex = progress?.statuses.indexOf('next') ?? -1;
+  const nextStop = nextStopIndex >= 0 ? stops[nextStopIndex] : null;
+  const delay = getHoverDelay(stops, vehicle);
+  const locomotive = getHoverLocomotive(currentDetails?.composition, text);
+  const vehicleId = vehicle.vehicleId || vehicle.id;
+  const speedKph = Number.isFinite(vehicle.speed) && vehicle.speed >= 0
+    ? Math.round(vehicle.speed * 3.6)
+    : null;
+  const canLookupRoute = Boolean(
+    vehicle.tripId || /^\d{3,6}$/.test(getHoverTrainNumber(vehicle) ?? ''),
+  );
+  const routeLookupPending = (
+    canLookupRoute && (!currentDetails || currentDetails.status === 'loading')
+  );
+  const routeUnavailable = currentDetails?.status === 'ready' && stops.length === 0;
+  const compositionLookupPending = (
+    /^\d{1,6}$/.test(getHoverTrainNumber(vehicle) ?? '')
+    && (!currentDetails || currentDetails.status === 'loading')
+  );
+  const infoRows = [
+    {
+      icon: '▸',
+      value: stops[0]?.name ?? (routeUnavailable ? text.hoverRouteUnavailable : null),
+      pending: routeLookupPending,
+    },
+    {
+      icon: '↪',
+      value: nextStop ? `${text.hoverNextStop} ${nextStop.name}` : null,
+      pending: routeLookupPending,
+    },
+    {
+      icon: '◷',
+      value: delay !== null ? text.hoverDelay(delay) : null,
+      pending: routeLookupPending,
+    },
+    { icon: '☷', value: vehicleId, pending: false },
+    {
+      icon: '▤',
+      value: locomotive ?? (currentDetails?.error ? text.hoverDetailsUnavailable : null),
+      pending: compositionLookupPending,
+    },
+    {
+      icon: '◉',
+      value: speedKph !== null ? `${speedKph} km/h` : null,
+      pending: false,
+    },
+  ];
+  const shiftedTopClass = layout.placement === 'top' && layout.xOffset !== 0
+    ? ' live-train-hover-popup--top-shifted'
+    : '';
+
+  return (
+    <Popup
+      position={[position.latitude, position.longitude]}
+      className={`live-train-hover-popup live-train-hover-popup--${layout.placement}${shiftedTopClass}`}
+      closeButton={false}
+      closeOnClick={false}
+      autoClose={false}
+      autoPan={false}
+      interactive={false}
+      maxWidth={320}
+      minWidth={280}
+    >
+      <article
+        className="live-train-hover-card"
+        ref={setCardElement}
+        style={{ '--hover-arrow-x': `${layout.arrowX}px`, '--hover-arrow-y': `${layout.arrowY}px` }}
+      >
+        <header className="live-train-hover-heading">
+          <TrainServiceIcon identifiers={[vehicle.routeId, vehicle.label]} />
+          <strong>{vehicle.label || vehicle.routeId || text.liveNamePlaceholder}</strong>
+        </header>
+        <div className="live-train-hover-info">
+          {infoRows.map(({ icon, value, pending }) => (
+            <div className="live-train-hover-row" key={icon}>
+              <span aria-hidden="true">{icon}</span>
+              {value
+                ? <span className="live-train-hover-value" title={value}>{value}</span>
+                : pending
+                  ? <span className="live-train-hover-placeholder" aria-hidden="true" />
+                  : <span className="live-train-hover-value">—</span>}
+            </div>
+          ))}
+        </div>
+        <p className="live-train-hover-operator">
+          {text.serviceOperatedBy} {text.serviceOperator}
+        </p>
+        <time className="live-train-hover-age" dateTime={vehicle.reportedAt ?? undefined}>
+          <LivePositionAge timestamp={vehicle.reportedAt} text={text} />
+        </time>
+      </article>
+    </Popup>
+  );
+}
+
 function handleVehicleImageError(event, presentation) {
   const image = event.currentTarget;
   if (image.dataset.fallback === 'generic') return;
@@ -1025,6 +1360,8 @@ function App() {
   const [language, setLanguage] = useState('en');
   const [selectedTrainNumber, setSelectedTrainNumber] = useState(null);
   const [selectedLiveVehicle, setSelectedLiveVehicle] = useState(null);
+  const [hoveredMapTarget, setHoveredMapTarget] = useState(null);
+  const [hoveredTrainDetails, setHoveredTrainDetails] = useState(null);
   const [selectedDate, setSelectedDate] = useState('2027-01-15');
   const [query, setQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
@@ -1061,6 +1398,20 @@ function App() {
   const mapVehicles = selectedLiveVehicle
     ? [selectedLiveVehicle]
     : includeSelectedVehicle(liveVehicles, selectedLiveVehicle);
+  const hoveredVehicle = hoveredMapTarget
+    ? mapVehicles.find((vehicle) => String(vehicle.id) === String(hoveredMapTarget.id))
+      ?? hoveredMapTarget.vehicle
+    : null;
+  const hoveredTrainNumber = hoveredVehicle ? getHoverTrainNumber(hoveredVehicle) : null;
+  const hoveredServiceDate = hoveredVehicle ? getVagonWebDate(hoveredVehicle.reportedAt) : null;
+  const hoveredDetailsKey = hoveredVehicle
+    ? [
+      hoveredVehicle.id,
+      hoveredVehicle.tripId ?? '',
+      hoveredTrainNumber ?? '',
+      hoveredServiceDate,
+    ].join(':')
+    : null;
   const matchingLiveVehicles = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase();
     return liveVehicles.filter((vehicle) => {
@@ -1121,11 +1472,19 @@ function App() {
   function selectTrain(trainNumber) {
     setSelectedTrainNumber(trainNumber);
     setSelectedLiveVehicle(null);
+    setHoveredMapTarget(null);
   }
 
   function selectLiveVehicle(vehicle) {
     setSelectedTrainNumber(null);
     setSelectedLiveVehicle(vehicle);
+    setHoveredMapTarget(null);
+  }
+
+  function handleMapTrainHover(vehicle, position) {
+    setHoveredMapTarget(vehicle && position
+      ? { id: vehicle.id, vehicle, position }
+      : null);
   }
 
   function startSidebarResize(event) {
@@ -1367,6 +1726,88 @@ function App() {
     selectedLiveVehicle?.label,
     selectedLiveServiceDate,
   ]);
+
+  useEffect(() => {
+    if (!hoveredVehicle || !hoveredDetailsKey || !hoveredServiceDate) {
+      setHoveredTrainDetails(null);
+      return undefined;
+    }
+
+    let active = true;
+    const vehicle = hoveredVehicle;
+    const trainNumber = hoveredTrainNumber;
+    const serviceDate = hoveredServiceDate;
+    const key = hoveredDetailsKey;
+    setHoveredTrainDetails({
+      key,
+      status: 'loading',
+      stations: null,
+      composition: null,
+      error: false,
+    });
+
+    const timeoutId = window.setTimeout(() => {
+      const requests = [];
+      if (vehicle.tripId || /^\d{3,6}$/.test(trainNumber ?? '')) {
+        const params = new URLSearchParams();
+        if (vehicle.tripId) params.set('tripId', vehicle.tripId);
+        if (/^\d{3,6}$/.test(trainNumber ?? '')) params.set('trainNumber', trainNumber);
+        params.set('date', serviceDate);
+        if (!vehicle.tripId) {
+          params.set('latitude', String(vehicle.latitude));
+          params.set('longitude', String(vehicle.longitude));
+        }
+        requests.push({
+          name: 'stations',
+          promise: getCachedHoverData(
+            `hover-stations:${vehicle.tripId || trainNumber}:${serviceDate}`,
+            `/api/trip-stations?${params}`,
+            30_000,
+          ),
+        });
+      }
+
+      if (/^\d{1,6}$/.test(trainNumber ?? '')) {
+        const params = new URLSearchParams({
+          operator: 'MÁV',
+          number: trainNumber,
+          date: serviceDate,
+        });
+        requests.push({
+          name: 'composition',
+          promise: getCachedHoverData(
+            `hover-composition:${trainNumber}:${serviceDate}`,
+            `/api/vagonweb/composition?${params}`,
+            6 * 60 * 60_000,
+          ),
+        });
+      }
+
+      Promise.allSettled(requests.map(({ promise }) => promise)).then((results) => {
+        if (!active) return;
+        const nextDetails = {
+          key,
+          status: 'ready',
+          stations: null,
+          composition: null,
+          error: false,
+        };
+        results.forEach((result, index) => {
+          if (result.status === 'rejected') {
+            nextDetails.error = true;
+            return;
+          }
+          nextDetails[requests[index].name] = result.value;
+        });
+        setHoveredTrainDetails(nextDetails);
+      });
+    }, 250);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timeoutId);
+    };
+  }, [hoveredDetailsKey]);
 
   useEffect(() => {
     const intervalId = window.setInterval(() => setClockTime(new Date()), 30_000);
@@ -1684,12 +2125,20 @@ function App() {
               vehicles={mapVehicles}
               selectedVehicleId={selectedLiveVehicle?.id}
               onSelect={selectLiveVehicle}
+              onHover={handleMapTrainHover}
             />
             <ZoomControl position="topleft" zoomInTitle={text.zoomIn} zoomOutTitle={text.zoomOut} />
             <SelectedRouteOverlay
               stops={selectedLiveVehicleKey === liveStopsVehicleKey ? liveStops : []}
               currentStopSequence={selectedLiveVehicle?.currentStopSequence}
               focusKey={selectedLiveVehicleKey === liveStopsVehicleKey ? selectedLiveVehicleKey : null}
+            />
+            <LiveTrainHoverPopup
+              vehicle={hoveredVehicle}
+              position={hoveredMapTarget?.position}
+              details={hoveredTrainDetails}
+              detailsKey={hoveredDetailsKey}
+              text={text}
             />
           </MapContainer>
           <div className="map-search">

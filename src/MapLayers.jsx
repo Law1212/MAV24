@@ -168,11 +168,16 @@ export function SmoothWheelZoom() {
   return null;
 }
 
-export function VectorMapLayer({ vehicles = [], selectedVehicleId = null, onSelect }) {
+export function VectorMapLayer({
+  vehicles = [],
+  selectedVehicleId = null,
+  onSelect,
+  onHover,
+}) {
   const map = useMap();
-  const trainDataRef = useRef({ vehicles, selectedVehicleId, onSelect });
+  const trainDataRef = useRef({ vehicles, selectedVehicleId, onSelect, onHover });
   const syncVehiclesRef = useRef(null);
-  trainDataRef.current = { vehicles, selectedVehicleId, onSelect };
+  trainDataRef.current = { vehicles, selectedVehicleId, onSelect, onHover };
 
   useEffect(() => {
     syncVehiclesRef.current?.();
@@ -192,6 +197,7 @@ export function VectorMapLayer({ vehicles = [], selectedVehicleId = null, onSele
     };
     let layer;
     let maplibreMap;
+    let hoveredVehicleId = null;
 
     function publishTrainMarkers() {
       const source = state.source;
@@ -344,6 +350,32 @@ export function VectorMapLayer({ vehicles = [], selectedVehicleId = null, onSele
       if (vehicle) trainDataRef.current.onSelect?.(vehicle);
     }
 
+    function clearHoveredVehicle() {
+      if (hoveredVehicleId === null) return;
+      hoveredVehicleId = null;
+      map.getContainer().classList.remove('has-live-train-hover');
+      trainDataRef.current.onHover?.(null, null);
+    }
+
+    function handleMapMouseMove(event) {
+      if (!maplibreMap?.getLayer(TRAIN_CIRCLE_LAYER_ID)) return;
+      const pointer = maplibreMap.project([event.latlng.lng, event.latlng.lat]);
+      const [feature] = maplibreMap.queryRenderedFeatures(pointer, {
+        layers: [TRAIN_CIRCLE_LAYER_ID],
+      });
+      const vehicleId = feature ? String(feature.properties.vehicleId) : null;
+      if (vehicleId === hoveredVehicleId) return;
+
+      hoveredVehicleId = vehicleId;
+      map.getContainer().classList.toggle('has-live-train-hover', vehicleId !== null);
+      const vehicle = vehicleId ? state.currentVehicles.get(vehicleId) : null;
+      const marker = vehicleId ? trainMarkers.get(vehicleId) : null;
+      trainDataRef.current.onHover?.(
+        vehicle ?? null,
+        marker ? { latitude: marker.latitude, longitude: marker.longitude } : null,
+      );
+    }
+
     async function addVectorLayer() {
       try {
         const response = await fetch(MAP_STYLE_URL, { signal: controller.signal });
@@ -375,11 +407,16 @@ export function VectorMapLayer({ vehicles = [], selectedVehicleId = null, onSele
 
     syncVehiclesRef.current = syncVehicles;
     map.on('click', handleMapClick);
+    map.on('mousemove', handleMapMouseMove);
+    map.getContainer().addEventListener('mouseleave', clearHoveredVehicle);
     addVectorLayer();
     return () => {
       state.disposed = true;
       syncVehiclesRef.current = null;
       map.off('click', handleMapClick);
+      map.off('mousemove', handleMapMouseMove);
+      map.getContainer().removeEventListener('mouseleave', clearHoveredVehicle);
+      map.getContainer().classList.remove('has-live-train-hover');
       if (maplibreMap) maplibreMap.off('load', addTrainLayers);
       if (state.animationFrame !== null) cancelAnimationFrame(state.animationFrame);
       controller.abort();

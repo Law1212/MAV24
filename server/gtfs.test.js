@@ -21,7 +21,7 @@ test('decodes positioned vehicles and falls back to the feed timestamp', () => {
       id: 'entity-1',
       vehicle: {
         trip: { tripId: 'trip-1', routeId: 'IC' },
-        position: { latitude: 47.5, longitude: 19.1, bearing: 135 },
+        position: { latitude: 47.5, longitude: 19.1, bearing: 135, speed: 33.5 },
         currentStopSequence: 2,
         currentStatus: 2,
         vehicle: { id: 'vehicle-1', label: 'IC 123' },
@@ -35,17 +35,33 @@ test('decodes positioned vehicles and falls back to the feed timestamp', () => {
   const { longitude, ...vehicle } = result.vehicles[0];
   assert.deepEqual(vehicle, {
     id: 'entity-1',
+    vehicleId: 'vehicle-1',
     label: 'IC 123',
     routeId: 'IC',
     tripId: 'trip-1',
     latitude: 47.5,
     bearing: 135,
+    speed: 33.5,
     currentStopSequence: 2,
     currentStatus: 2,
     reportedAt: result.feedTimestamp,
   });
   assert.ok(Math.abs(longitude - 19.1) < 0.00001);
   assert.ok(result.feedTimestamp);
+});
+
+test('omits missing vehicle IDs and invalid position speeds', () => {
+  const feed = encodeFeed([{
+    id: 'entity-2',
+    vehicle: {
+      position: { latitude: 47.5, longitude: 19.1, speed: -1 },
+      vehicle: { id: '  ' },
+    },
+  }]);
+
+  const [vehicle] = decodeVehiclePositions(feed).vehicles;
+  assert.equal(vehicle.vehicleId, null);
+  assert.equal(vehicle.speed, null);
 });
 
 test('ignores entities without valid vehicle positions', () => {

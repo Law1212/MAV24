@@ -43,6 +43,7 @@ export function decodeVehiclePositions(bytes) {
 
     vehicles.push({
       id: entity.id,
+      vehicleId: vehicleDescriptor?.id?.trim() || null,
       label,
       routeId: trip?.routeId || null,
       tripId: trip?.tripId || null,
@@ -53,6 +54,11 @@ export function decodeVehiclePositions(bytes) {
         && position.bearing >= 0
         && position.bearing < 360
         ? position.bearing
+        : null,
+      speed: Object.hasOwn(position, 'speed')
+        && Number.isFinite(position.speed)
+        && position.speed >= 0
+        ? position.speed
         : null,
       currentStopSequence: Number.isInteger(vehiclePosition.currentStopSequence)
         ? vehiclePosition.currentStopSequence
