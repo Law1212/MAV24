@@ -1154,8 +1154,13 @@ function LiveLineupVehicle({ group, text }) {
   const presentation = getLiveVehiclePresentation(vehicle);
   const title = getLiveVehicleTitle(vehicle, presentation, text);
   const isLocomotive = presentation.kind === 'locomotive';
+  const lineupClass = isLocomotive
+    ? 'lineup-locomotive'
+    : presentation.layout === 'full-trainset'
+      ? 'lineup-full-trainset'
+      : 'lineup-coach';
   return (
-    <div className={isLocomotive ? 'lineup-locomotive' : 'lineup-coach'}>
+    <div className={lineupClass}>
       <img
         className="lineup-image"
         src={presentation.image}

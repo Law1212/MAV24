@@ -113,6 +113,7 @@ export function getLiveVehiclePresentation(vehicle) {
   if (multipleUnitDiagram) {
     return {
       kind: 'multiple-unit',
+      layout: multipleUnitDiagram.layout,
       typeKey: null,
       image: multipleUnitDiagram.image,
       photo: null,

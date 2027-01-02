@@ -76,9 +76,11 @@ test('uses credited catalog diagrams for train 5332 locomotive and Bmx coaches',
 });
 
 test('recognizes the numeric 815 type as a multiple unit, not a locomotive', () => {
-  assert.equal(getLiveVehiclePresentation({ operator: 'START', type: '815' }).kind, 'multiple-unit');
+  const presentation = getLiveVehiclePresentation({ operator: 'START', type: '815' });
+  assert.equal(presentation.kind, 'multiple-unit');
+  assert.equal(presentation.layout, 'full-trainset');
   assert.equal(
-    getLiveVehiclePresentation({ operator: 'START', type: '815' }).image,
+    presentation.image,
     '/assets/vonatosszeallitas/kocsik/start/815_kicsi.png',
   );
 });

@@ -747,6 +747,7 @@ export const vehicleDiagrams = [
     "type": "815",
     "category": "multiple-unit",
     "image": "/assets/vonatosszeallitas/kocsik/start/815_kicsi.png",
+    "layout": "full-trainset",
     "sourceUrl": "http://www.vonatosszeallitas.hu/jarmuvek_mav_motorvonatok.html"
   },
   {
