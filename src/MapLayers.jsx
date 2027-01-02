@@ -8,7 +8,7 @@ import { prepareMapStyle } from './mapStyle.js';
 
 setWorkerUrl(maplibreWorkerUrl);
 
-const MAP_STYLE_URL = 'https://tiles.openfreemap.org/styles/bright';
+const MAP_STYLE_URL = '/assets/hungary-style.json';
 const canvasRenderersByMap = new WeakMap();
 const TRAIN_SOURCE_ID = 'mav24-live-trains';
 const TRAIN_CIRCLE_LAYER_ID = 'mav24-live-train-circles';
@@ -400,7 +400,7 @@ export function VectorMapLayer({
         if (maplibreMap.loaded()) addTrainLayers();
       } catch (error) {
         if (error.name !== 'AbortError') {
-          console.error('Unable to load the OpenFreeMap vector map:', error);
+          console.error('Unable to load the vector map style:', error);
         }
       }
     }

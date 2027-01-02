@@ -2,41 +2,40 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { prepareMapStyle } from './mapStyle.js';
 
-test('map style keeps only town/city symbol labels and emphasizes regional rail lines', () => {
+test('preserves custom map layers and existing source attributions', () => {
   const style = {
     sources: {
-      openmaptiles: { type: 'vector' },
-      ne2_shaded: { type: 'raster' },
+      openmaptiles: { type: 'vector', attribution: 'Custom map attribution' },
+      ne2_shaded: { type: 'raster', attribution: 'Custom raster attribution' },
+      'hu-mask': { type: 'geojson', data: { type: 'FeatureCollection', features: [] } },
     },
     layers: [
-      { id: 'label_city', type: 'symbol', layout: { 'text-field': 'old city name' }, paint: {} },
-      { id: 'label_city_capital', type: 'symbol', layout: {}, paint: {} },
-      { id: 'label_town', type: 'symbol', layout: {}, paint: {} },
-      { id: 'label_village', type: 'symbol', layout: {}, paint: {} },
-      { id: 'label_other', type: 'symbol', layout: {}, paint: {} },
-      { id: 'railway', type: 'line', paint: {} },
-      { id: 'railway-hatching', type: 'line', paint: {} },
-      { id: 'bridge-railway', type: 'line', paint: {} },
-      { id: 'water', type: 'fill', paint: {} },
+      { id: 'label_water', type: 'symbol', layout: { visibility: 'visible' } },
+      { id: 'railway', type: 'line', paint: { 'line-color': '#d12' } },
+      { id: 'hu-mask', type: 'fill', source: 'hu-mask' },
     ],
   };
 
   const result = prepareMapStyle(style);
 
-  assert.deepEqual(result.layers.map(({ id }) => id), [
-    'label_city',
-    'label_city_capital',
-    'label_town',
-    'railway',
-    'railway-hatching',
-    'bridge-railway',
-    'water',
-  ]);
-  assert.deepEqual(result.layers[0].layout['text-field'], ['coalesce', ['get', 'name:latin'], ['get', 'name']]);
-  assert.equal(result.layers[0].layout['icon-image'], '');
-  assert.equal(result.layers[4].minzoom, 7);
+  assert.deepEqual(result.layers, style.layers);
+  assert.equal(result.sources.openmaptiles.attribution, 'Custom map attribution');
+  assert.equal(result.sources.ne2_shaded.attribution, 'Custom raster attribution');
+  assert.notEqual(result, style);
+  assert.equal(style.sources.openmaptiles.attribution, 'Custom map attribution');
+});
+
+test('adds fallback attributions only when a source does not define one', () => {
+  const result = prepareMapStyle({
+    sources: {
+      openmaptiles: { type: 'vector' },
+      ne2_shaded: { type: 'raster' },
+    },
+    layers: [],
+  });
+
   assert.match(result.sources.openmaptiles.attribution, /OpenStreetMap/);
-  assert.equal(style.sources.openmaptiles.attribution, undefined);
+  assert.match(result.sources.ne2_shaded.attribution, /Natural Earth/);
 });
 
 test('map style rejects missing vector source or layers', () => {
